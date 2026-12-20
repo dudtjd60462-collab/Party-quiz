@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17104d">
+<title>파티 퀴즈 대결</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app">
+  <div class="center" style="margin-top: 18px;">
+    <div class="logo-emoji">🎉🎯🦘</div>
+    <h1 class="title-big">파티 퀴즈 대결</h1>
+    <p class="muted-light">초성만 보고 단어 1개 적기 · 겹칠수록 고득점! 폰만 있으면 돼요! 설치·회원가입 없이 방 코드로 입장</p>
+  </div>
+
+  <div class="card">
+    <h2>🎮 두 종목 개인전</h2>
+    <p><b>🎯 초성 퀴즈</b> — 초성만 보고 떠오르는 한국어 단어를 딱 하나! 친구들과 <b>같은 단어</b>를 낼수록 고득점 (문제당 20초)</p>
+    <p><b>🦘 점프 대결</b> — 폰을 들고 15초 동안 제자리 점프! 폰이 점프 횟수를 세어요</p>
+    <p class="muted">초성 퀴즈는 초성과 맞고 국어사전에 있는 단어만 점수가 있어요. 혼자 다른 단어는 300점, 다 같이 같은 단어를 내면 1,000점! 두 종목 점수를 합쳐 최종 순위를 정해요.</p>
+  </div>
+
+  <div class="card">
+    <h2>호스트 (진행자)</h2>
+    <p class="muted">방을 만들면 6자리 코드와 참가 링크가 나와요.</p>
+    <button class="btn btn-yellow btn-huge" id="createBtn">방 만들기</button>
+  </div>
+
+  <div class="card">
+    <h2>참가자</h2>
+    <p class="muted">호스트에게 받은 6자리 방 코드를 넣어 주세요.</p>
+    <input type="text" id="codeInput" class="code-input" maxlength="6" placeholder="ABC234"
+           autocapitalize="characters" autocomplete="off" spellcheck="false">
+    <div style="height:10px"></div>
+    <button class="btn btn-green" id="joinBtn">방 코드로 입장</button>
+    <p class="err-box hidden" id="landingErr" style="margin-top:10px"></p>
+  </div>
+  <p class="footer-note">개인전 · 두 종목 합산 순위 · 한 방 최대 60명</p>
+</div>
+<script src="/static/common.js"></script>
+<script src="/static/landing.js"></script>
+</body>
+</html>
