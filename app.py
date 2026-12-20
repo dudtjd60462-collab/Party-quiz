@@ -95,6 +95,12 @@ def _cleanup_rooms(now_mono):
 
 # ---------------------------------------------------------------- HTTP
 
+@app.before_request
+def ensure_ticker():
+    # 어떤 경로(preload 여부와 무관)로 워커가 뜨더라도 타이머/ping 스레드가 살아 있게 한다
+    start_ticker()
+
+
 @app.after_request
 def security_headers(resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -232,6 +238,7 @@ def _handle_player_message(room: Room, client: Client, msg: dict):
 
 @sock.route("/ws")
 def ws_endpoint(ws):
+    start_ticker()          # preload 로 fork 된 워커에서도 타이머 스레드 보장
     client = Client(ws)
     room: Room | None = None
     try:
@@ -326,15 +333,22 @@ def ws_endpoint(ws):
 # ---------------------------------------------------------------- 타이머 / ping 스레드
 
 _ticker_lock = threading.Lock()
-_ticker_started = False
+_ticker_pid = None
 
 
 def start_ticker():
-    global _ticker_started
+    """타이머/ping 스레드를 '현재 프로세스'에서 한 번만 시작한다.
+
+    gunicorn 이 --preload 로 마스터에서 app 을 먼저 import 하면 모듈 import 시점에
+    만든 스레드는 fork 후 워커에 존재하지 않는다. 그래서 pid 기준으로 판단해
+    워커 프로세스에서도 반드시 시작되게 한다(post_fork 훅과 요청 처리에서도 호출).
+    """
+    global _ticker_pid
     with _ticker_lock:
-        if _ticker_started:
+        pid = os.getpid()
+        if _ticker_pid == pid:
             return
-        _ticker_started = True
+        _ticker_pid = pid
         t = threading.Thread(target=_ticker_loop, name="party-quiz-ticker", daemon=True)
         t.start()
 

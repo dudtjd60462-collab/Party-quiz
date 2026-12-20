@@ -16,3 +16,13 @@ accesslog = "-"
 # Render/Railway 프록시 뒤에서 X-Forwarded-* 를 신뢰
 forwarded_allow_ips = "*"
 proxy_allow_ips = "*"
+
+
+# preload 여부와 관계없이 워커 프로세스에서 타이머/ping 스레드를 반드시 시작
+# (--preload 로 마스터에서 import 하면 import 시점 스레드는 fork 후 사라진다)
+def post_fork(server, worker):
+    try:
+        import app
+        app.start_ticker()
+    except Exception:  # noqa: BLE001
+        pass
