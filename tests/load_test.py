@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""50명 가상 참가자 부하 테스트 — 종목 A(초성 퀴즈 · 텔레파시 단어 대결) 10문제 + 종목 B(점프 대결) 1판.
+"""50명 가상 참가자 부하 테스트 — 종목 A(초성 퀴즈 · 텔레파시 단어 대결) 10문제 + 종목 B(흔들기 대결) 1판.
 
 종목 A 규칙(검증 대상):
   - 초성만 출제 → 참가자마다 초성에 맞는 사전 단어 1개를 제출
@@ -12,7 +12,7 @@
   - 문제 시작 방송(호스트가 넘김 → 참가자 화면 도착) 지연
   - 답 제출 ack(제출 → 내 화면 반영) 지연, 마지막 제출 → 결과 공개 방송 지연
   - 제한시간 종료 → 자동 공개 지연 (한 문제는 아무도 답하지 않고 20초를 기다림)
-  - 점프 시작/기록 제출 ack 지연, 점프 공개 방송 지연
+  - 흔들기 시작/기록 제출 ack 지연, 흔들기 공개 방송 지연
   - 오류 수(서버 error/notice, 연결 끊김), 최종 순위·점수 정합성(겹침 공식 포함)
 
 실행:
@@ -298,7 +298,7 @@ class VirtualPlayer(threading.Thread):
         offset = st["server_now"] / 1000.0 - time.time()
         wait_s = max(0.0, jp["deadline"] / 1000.0 + offset - time.time()) + self.rng.uniform(0.0, 0.25)
         if beh["kind"] == "cheater":
-            wait_s = 5.0
+            wait_s = 3.0
             count = 500
         else:
             count = beh["count"]
@@ -606,20 +606,22 @@ def main():
                 problems.append("라운드 %d solo_count 이상" % r)
             if summary.get("max_count") != top[0][1]:
                 problems.append("라운드 %d max_count 이상" % r)
-        # 점프 검증
+        # 흔들기 검증
         b_round = args.a + 1
         if args.b:
             cheater = players[-1]
             cg = cheater.gains.get(b_round, {})
-            if not (cg.get("capped") and cg.get("count") == 25 and cg.get("gain") == 2500):
+            cl = cg.get("count") or 0
+            if not (cg.get("capped") and 28 <= cl <= 34 and cg.get("capped_raw") == 500
+                    and cg.get("gain") == cl * JUMP["points_per_jump"]):
                 problems.append("비정상 기록 상한 처리 이상: %s" % cg)
             normal = [p for p in players[:-1]]
             max_count = max(p.plan[b_round]["count"] for p in normal)
             for p in normal:
                 g = p.gains.get(b_round, {})
-                exp = p.plan[b_round]["count"] * 100 + (JUMP["first_place_bonus"] if p.plan[b_round]["count"] == max_count else 0)
+                exp = p.plan[b_round]["count"] * JUMP["points_per_jump"] + (JUMP["first_place_bonus"] if p.plan[b_round]["count"] == max_count else 0)
                 if g.get("gain") != exp or g.get("count") != p.plan[b_round]["count"] or g.get("capped"):
-                    problems.append("%s 점프 점수 %s != %d" % (p.nickname, g.get("gain"), exp))
+                    problems.append("%s 흔들기 점수 %s != %d" % (p.nickname, g.get("gain"), exp))
                     break
             sc = [row["score"] for row in ranking]
             if sc != sorted(sc, reverse=True):

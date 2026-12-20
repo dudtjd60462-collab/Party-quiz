@@ -246,11 +246,11 @@
         h('div', { class: 'setting-row' }, [
           h('label', { class: 'chk' }, [
             h('input', { type: 'checkbox', id: 'chkB', checked: cfg.B, onchange: function (e) { cfg.B = e.target.checked; render(); } }),
-            '🦘 점프 대결 (15초)'
+            '🫨 흔들기 대결 (15초)'
           ]),
           h('span', { class: 'muted', text: '1판' })
         ]),
-        h('p', { class: 'muted', text: '둘 다 고르면 초성 퀴즈 → 점프 대결 순서로 이어서 하고, 두 종목 점수를 합산해 순위를 매겨요. 초성 퀴즈는 초성만 보고 단어 1개 적기 — 같은 단어를 낸 사람이 많을수록 점수가 높아요(전원 일치 1,000점).' }),
+        h('p', { class: 'muted', text: '둘 다 고르면 초성 퀴즈 → 흔들기 대결 순서로 이어서 하고, 두 종목 점수를 합산해 순위를 매겨요. 초성 퀴즈는 초성만 보고 단어 1개 적기 — 같은 단어를 낸 사람이 많을수록 점수가 높아요(전원 일치 1,000점).' }),
         h('button', { class: 'btn btn-yellow btn-huge', id: 'startBtn', disabled: !canStart, onclick: startGame, text: '게임 시작 ▶' }),
         !s.connected_count ? h('p', { class: 'muted center', text: '참가자가 한 명 이상 들어오면 시작할 수 있어요.' }) : null
       ]),
@@ -326,24 +326,24 @@
     ];
   }
 
-  // ---------- 종목 B 점프 대결 ----------
+  // ---------- 종목 B 흔들기 대결 ----------
   function hostIntro() {
     var j = state.intro.jump;
     return [
       topbar(),
       h('div', { class: 'card center' }, [
-        h('div', { class: 'jump-emoji', text: '🦘' }),
-        h('h2', { class: 'title-big', text: '다음 종목: 점프 대결' }),
+        h('div', { class: 'jump-emoji', text: '🫨' }),
+        h('h2', { class: 'title-big', text: '다음 종목: 흔들기 대결' }),
         h('ul', { class: 'rules', style: { 'text-align': 'left' } }, [
-          h('li', { text: '참가자가 [시작]을 누르면 ' + (j.duration_ms / 1000) + '초 동안 제자리에서 점프해요.' }),
-          h('li', { text: '폰이 가속도 센서로 점프 횟수를 자동으로 세요. (폰 없이는 못 해요!)' }),
+          h('li', { text: '참가자가 [시작]을 누르면 ' + (j.duration_ms / 1000) + '초 동안 폰을 힘껏 흔들어요.' }),
+          h('li', { text: '폰이 가속도 센서로 흔든 횟수를 자동으로 세요. (폰 없이는 못 해요!)' }),
           h('li', { text: '점수 = 횟수 × ' + fmt(j.points_per_jump) + '점 · 최다 기록에는 +' + fmt(j.first_place_bonus) + '점 보너스!' }),
-          h('li', { text: '폰을 꼭 잡고 허리 높이로 들고, 주변 사람과 부딪히지 않게 자리를 잡아요.' })
+          h('li', { text: '폰을 꼭 잡고 팔로 크게 흔들어요. 주변 사람·물건과 부딪히지 않게 자리를 잡아요.' })
         ]),
-        h('p', { class: 'warn-box', style: { 'text-align': 'left' }, text: '⚠️ 넘어지지 않게 안전하게! 좁으면 주변 물건을 먼저 치워 주세요.' })
+        h('p', { class: 'warn-box', style: { 'text-align': 'left' }, text: '⚠️ 폰을 놓치지 않게 꼭 잡아 주세요! 좁으면 주변 물건을 먼저 치워 주세요.' })
       ]),
       h('div', { class: 'card', style: { display: 'flex', 'flex-direction': 'column', gap: '10px' } }, [
-        h('button', { class: 'btn btn-yellow btn-huge', id: 'jumpBeginBtn', text: '점프 대결 시작 ▶', onclick: function () { act('host:next'); } }),
+        h('button', { class: 'btn btn-yellow btn-huge', id: 'jumpBeginBtn', text: '흔들기 대결 시작 ▶', onclick: function () { act('host:next'); } }),
         h('div', { class: 'row' }, [
           h('button', { class: 'btn btn-ghost', text: '건너기 ⏭', onclick: function () { act('host:skip'); } }),
           h('button', { class: 'btn btn-ghost', text: '끝내기 🏁', onclick: confirmEnd })
@@ -357,14 +357,14 @@
     return [
       topbar(),
       h('div', { class: 'card center' }, [
-        h('div', { class: 'jump-emoji', text: '🦘' }),
-        h('h2', { class: 'title-big', text: '점프 대결 진행 중!' }),
-        h('p', { class: 'muted', text: '참가자마다 [시작]을 누른 뒤 ' + (s.jump.duration_ms / 1000) + '초 동안 점프해요' })
+        h('div', { class: 'jump-emoji', text: '🫨' }),
+        h('h2', { class: 'title-big', text: '흔들기 대결 진행 중!' }),
+        h('p', { class: 'muted', text: '참가자마다 [시작]을 누른 뒤 ' + (s.jump.duration_ms / 1000) + '초 동안 폰을 흔들어요' })
       ]),
       timerCard('timeNumV', 'timeNum'),
       h('div', { class: 'card' }, [
         h('div', { class: 'jump-progress', id: 'jumpProgress' }, [
-          h('span', { class: 'chip', text: '🏃 시작 ' + p.started + '명' }),
+          h('span', { class: 'chip', text: '🫨 시작 ' + p.started + '명' }),
           h('span', { class: 'chip chip-green', text: '✅ 완료 ' + p.finished + '명' }),
           h('span', { class: 'chip chip-red', text: '📵 센서 불가 ' + p.failed + '명' }),
           h('span', { class: 'chip chip-dark', text: '전체 ' + p.total + '명' })
@@ -390,7 +390,7 @@
         h('div', { class: 'jump-emoji', text: '🏆' }),
         h('h2', { class: 'title-big', text: '최다 기록 ' + r.max_count + '회!' }),
         winners ? h('p', null, h('span', { class: 'chip chip-yellow', text: '👑 1등 보너스 +' + fmt(r.bonus) + '점 · ' + winners })) : null,
-        h('p', { class: 'muted', style: { 'margin-top': '8px' }, text: '점프 1회 = ' + fmt(r.points_per_jump) + '점 · 최다 기록 보너스 +' + fmt(r.bonus) + '점' }),
+        h('p', { class: 'muted', style: { 'margin-top': '8px' }, text: '흔들기 1회 = ' + fmt(r.points_per_jump) + '점 · 최다 기록 보너스 +' + fmt(r.bonus) + '점' }),
         h('div', { class: 'row wrap', style: { 'justify-content': 'center', 'margin-top': '8px' } }, [
           h('span', { class: 'chip chip-green', text: '완료 ' + r.finished_count + '명' }),
           h('span', { class: 'chip chip-dark', text: '미참여 ' + r.none_count + '명' }),
@@ -425,7 +425,7 @@
     var nh = state.next_hint || { kind: 'final' };
     var label;
     if (nh.kind === 'final') label = '최종 결과 보기 🏆';
-    else if (nh.kind === 'intro') label = '다음: 🦘 점프 대결 →';
+    else if (nh.kind === 'intro') label = '다음: 🫨 흔들기 대결 →';
     else label = '다음 문제 →';
     return h('div', { class: 'card', style: { display: 'flex', 'flex-direction': 'column', gap: '10px' } }, [
       h('button', { class: 'btn btn-yellow btn-huge', id: 'nextBtn', text: label, onclick: function () { act('host:next'); } }),
@@ -456,7 +456,7 @@
         podium[0] ? h('div', null, [
           h('p', { class: 'muted', text: '우승자' }),
           h('div', { class: 'winner-name', text: '👑 ' + podium[0].nickname }),
-          h('p', { class: 'muted', text: fmt(podium[0].score) + '점' + (played.indexOf('A') >= 0 ? ' · 🎯 ' + fmt(podium[0].scores.A) : '') + (played.indexOf('B') >= 0 ? ' · 🦘 ' + fmt(podium[0].scores.B) : '') })
+          h('p', { class: 'muted', text: fmt(podium[0].score) + '점' + (played.indexOf('A') >= 0 ? ' · 🎯 ' + fmt(podium[0].scores.A) : '') + (played.indexOf('B') >= 0 ? ' · 🫨 ' + fmt(podium[0].scores.B) : '') })
         ]) : h('p', { class: 'muted', text: '참가자가 없어요.' }),
         h('div', { class: 'podium' }, [
           byRank[2] ? spot('p2', '🥈', byRank[2]) : null,
@@ -471,7 +471,7 @@
             h('th', { text: '순위' }),
             h('th', { class: 'nm', text: '닉네임' }),
             played.indexOf('A') >= 0 ? h('th', { text: '🎯 초성' }) : null,
-            played.indexOf('B') >= 0 ? h('th', { text: '🦘 점프' }) : null,
+            played.indexOf('B') >= 0 ? h('th', { text: '🫨 흔들기' }) : null,
             h('th', { text: '합계' })
           ])),
           h('tbody', null, f.ranking.map(function (p) {

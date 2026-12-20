@@ -7,7 +7,7 @@
   라운드 종료 시 유효 답안(한글 음절 + 초성 일치 + 사전 등록 단어)을 빈도로 집계해
   '같은 단어를 낸 사람이 많을수록' 높은 점수(기본 300 + 최대 700, 전원 일치 1,000점)를 준다.
   오답(사전에 없는 단어·초성 불일치)·미제출은 0점. (텔레파시/이구동성 방식)
-- 종목 B: 점프 대결 (참가자가 시작을 누르면 15초 동안 제자리 점프, 가속도 센서로 센 횟수를 제출)
+- 종목 B: 흔들기 대결 (참가자가 시작을 누르면 15초 동안 폰을 힘껏 흔들고, 가속도 센서로 센 횟수를 제출)
 - 최종 순위 = 두 종목 점수 합산 (개인전)
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ CODE_LEN = 6
 DEFAULT_MAX_PLAYERS = int(os.environ.get("MAX_PLAYERS", "60"))
 DEFAULT_A_COUNT = 10
 TOP_N = 5
-GAME_TITLES = {"A": "초성 퀴즈", "B": "점프 대결"}
+GAME_TITLES = {"A": "초성 퀴즈", "B": "흔들기 대결"}
 
 # 초성 퀴즈 데이터 검증용 초성 표
 _CHOSUNG = list("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ")
@@ -84,7 +84,7 @@ def overlap_score(same_count: int, total_valid: int) -> int:
 
 
 def jump_score(count: int, jump_cfg: dict, is_first: bool = False) -> int:
-    """점프 횟수 -> 점수 (횟수 비례 + 1등 보너스)."""
+    """흔들기 횟수 -> 점수 (횟수 비례 + 1등 보너스)."""
     if count <= 0:
         return 0
     pts = int(count) * int(jump_cfg["points_per_jump"])
@@ -329,10 +329,10 @@ class Player:
         self.connected = False
         self.client = None
         self.scores = {"A": 0, "B": 0}
-        self.time_ms = {"A": 0, "B": 0}      # 맞힌 초성 문제 응답 시간 합 / 점프 기록 시간 합
-        self.hits = {"A": 0, "B": 0}         # 맞힌 초성 문제 수 / 점프 횟수
+        self.time_ms = {"A": 0, "B": 0}      # 맞힌 초성 문제 응답 시간 합 / 흔들기 기록 시간 합
+        self.hits = {"A": 0, "B": 0}         # 맞힌 초성 문제 수 / 흔들기 횟수
         self.answer = None                   # 현재 라운드에 제출한 답 {'text': '고양이'} (수정 불가)
-        self.jump = None                     # 현재 라운드의 점프 상태 (round_jumps 와 같은 객체)
+        self.jump = None                     # 현재 라운드의 흔들기 상태 (round_jumps 와 같은 객체)
         self.last_result = None              # 직전에 공개된 라운드의 내 결과
         self.rank = None
         self.prev_rank = None
@@ -587,7 +587,7 @@ class Room:
         if stage["game"] == "A":
             self._begin_quiz_round()
         else:
-            # 점프 대결은 시작 전 준비(intro) 화면을 한 번 거친다
+            # 흔들기 대결은 시작 전 준비(intro) 화면을 한 번 거친다
             self.phase = "intro"
             self.round_duration_ms = int(self._jump["round_window_ms"])
 
@@ -607,7 +607,7 @@ class Room:
                 "elapsed_ms": None}
 
     def _ensure_jump_entry(self, p: Player):
-        """점프 대결 진행 중에 늦게 입장한 참가자도 기록할 수 있도록 빈 항목을 만든다."""
+        """흔들기 대결 진행 중에 늦게 입장한 참가자도 기록할 수 있도록 빈 항목을 만든다."""
         if self.phase == "question" and self.current_game == "B" and p.id not in self.round_jumps:
             jp = self._new_jump_entry()
             self.round_jumps[p.id] = jp
@@ -627,7 +627,7 @@ class Room:
     # ------------------------------------------------------------ 호스트 조작
 
     def host_next(self, round_no=None):
-        """reveal -> 다음 단계 / intro -> 점프 대결 시작."""
+        """reveal -> 다음 단계 / intro -> 흔들기 대결 시작."""
         if round_no is not None and round_no != self._round_no():
             return False, "지난 화면의 요청이에요."
         self._touch()
@@ -648,13 +648,13 @@ class Room:
             self._advance_stage()
             return True, None
         if self.phase == "intro":
-            # 아직 시작하지 않은 점프 대결 단계 자체를 건너뛴다
+            # 아직 시작하지 않은 흔들기 대결 단계 자체를 건너뛴다
             self._enter_stage(self.stage_index + 1)
             return True, None
         return False, "지금은 건너뛸 수 없어요."
 
     def host_reveal(self, round_no=None):
-        """question -> 지금 바로 정답/결과 공개 (점프 대결은 진행 종료)."""
+        """question -> 지금 바로 정답/결과 공개 (흔들기 대결은 진행 종료)."""
         if round_no is not None and round_no != self._round_no():
             return False, "지난 화면의 요청이에요."
         self._touch()
@@ -725,7 +725,7 @@ class Room:
         self._touch()
         return True, None
 
-    # ------------------------------------------------------------ 종목 B: 점프 대결
+    # ------------------------------------------------------------ 종목 B: 흔들기 대결
 
     def _jump_public(self):
         cfg = self._jump
@@ -741,10 +741,10 @@ class Room:
     def jump_start(self, player: Player):
         """참가자가 '시작'을 누름: 이 참가자의 15초 시간창이 열린다."""
         if self.phase != "question" or self.current_game != "B":
-            return False, "지금은 점프 대결을 시작할 수 없어요."
+            return False, "지금은 흔들기 대결을 시작할 수 없어요."
         jp = self._ensure_jump_entry(player)
         if jp is None:
-            return False, "점프 대결 준비가 아직 안 됐어요."
+            return False, "흔들기 대결 준비가 아직 안 됐어요."
         if jp["state"] == "jumping":
             return False, "이미 시작했어요!"
         if jp["state"] in ("finished", "failed"):
@@ -763,7 +763,7 @@ class Room:
         return True, None
 
     def jump_finish(self, player: Player, count):
-        """점프 기록 제출. 서버가 시간창과 초당 상한을 검증한다."""
+        """흔들기 기록 제출. 서버가 시간창과 초당 상한을 검증한다."""
         if self.phase != "question" or self.current_game != "B":
             return False, "지금은 기록을 낼 수 없어요."
         jp = self._ensure_jump_entry(player)
@@ -785,7 +785,7 @@ class Room:
         elapsed_ms = int((now - jp["started_mono"]) * 1000)
         raw = count
         effective_ms = min(max(elapsed_ms, 0), duration)
-        cap = int(effective_ms * rate // 1000)     # 15초 × 5회/초 = 75회
+        cap = int(effective_ms * rate // 1000)     # 15초 × 10회/초 = 150회
         flags = []
         capped = False
         if elapsed_ms < int(cfg["min_valid_finish_ms"]):
@@ -807,7 +807,7 @@ class Room:
             return False, "지금은 처리할 수 없어요."
         jp = self._ensure_jump_entry(player)
         if jp is None:
-            return False, "점프 대결 준비가 아직 안 됐어요."
+            return False, "흔들기 대결 준비가 아직 안 됐어요."
         if jp["state"] in ("finished", "failed"):
             return False, "이미 처리됐어요."
         allowed = {"unsupported", "permission_denied", "no_events", "no_sensor"}

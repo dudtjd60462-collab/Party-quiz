@@ -462,7 +462,7 @@ select { min-height: 48px; font-size: 17px; padding: 8px 12px; }
 .setting-row input[type="checkbox"] { width: 26px; height: 26px; accent-color: var(--violet); flex: none; }
 .setting-row select { width: 118px; flex: none; }
 
-/* ---------- 점프 대결 ---------- */
+/* ---------- 흔들기 대결 ---------- */
 .jump-stage {
   background: linear-gradient(170deg, #2b1466, #4c1d95 60%, #1e1b4b);
   border: 1px solid var(--glass-border);

@@ -1,11 +1,19 @@
-/* 점프 횟수 카운터 (종목 B — 점프 대결)
+/* 흔들기 횟수 카운터 (종목 B — 15초 폰 흔들기 대결)
  *
- * 기기의 devicemotion 이벤트에서 가속도 크기 |a| 를 뽑아 점프를 센다.
+ * 기기의 devicemotion 이벤트에서 가속도 크기 |a| 를 뽑아 "폰을 흔든 횟수"를 센다.
  *  - 대부분의 폰은 accelerationIncludingGravity(중력 포함, 정지 시 크기 ≈ 9.81 m/s²)를 준다.
- *  - 점프 한 번의 파형:  [발구름 피크] → [비행: |a| 가 낮아짐(저중력)] → [착지: |a| 가 크게 튐] → [바운스 진동]
- *  - 그래서 "비행(저중력) 구간"이 먼저 확인되고, 그 뒤 "착지 충격"이 오면 1회로 센다.
- *    비행 구간 없이 생기는 피크(손 흔들기 등)는 세지 않고, 착지 뒤 바운스 피크는 회복(recover) 상태에서 무시한다.
- *  - 중력이 빠진 acceleration 만 주는 기기는 대체 경로(피크 + 정숙 구간)로 센다.
+ *    정지 상태에서는 |a| ≈ g 이고, 폰을 흔들면 |a| 가 g 에서 크게 벗어났다가(위로 솟거나 아래로 꺼짐)
+ *    다시 g 근처로 돌아온다.
+ *  - 그래서 "기준에서 벗어난 정도 |mag - g|" 가 임계값(≈0.6g, 5.5~6.5 m/s²)을 넘으면 1회로 센다.
+ *    피크를 세면 상태는 recover 가 되고, 편차가 잦아들거나(returnDev 미만) 쿨다운(120ms)이 지나면
+ *    다음 흔들기를 받을 준비(idle)를 한다. → 아주 빠른 흔들기도 쿨다운 간격으로 빠짐없이 세고,
+ *    같은 피크가 길게 이어져도 중복으로 세지 않는다.
+ *  - 시작 전(카운트다운)에 모은 |a| 의 중앙값으로 기준 중력을 보정한다.
+ *    15샘플 이상 모였을 때만 적용하고, 기준 중력은 8.8~10.8 범위로 제한해
+ *    시작 직전에 폰을 움직여도 기준이 망가지지 않는다.
+ *  - 중력이 빠진 acceleration 만 주는 기기는 기준 0(편차 = |a|)으로 같은 규칙을 적용한다:
+ *    피크 |a| ≥ 6.0, 복귀 |a| < 2.5, 쿨다운 120ms.
+ *  - 가만히 있거나 살살 움직이는 정도(편차 < 임계값)는 세지 않는다.
  */
 (function (root) {
   'use strict';
@@ -32,10 +40,9 @@
     this.mode = 'gravity';
     this.calibration = [];
     this.calibrated = false;
-    this.minIntervalMs = opts.minIntervalMs != null ? opts.minIntervalMs : 230;
-    this.airTimeoutMs = opts.airTimeoutMs != null ? opts.airTimeoutMs : 750;
-    this.recoverTimeoutMs = opts.recoverTimeoutMs != null ? opts.recoverTimeoutMs : 650;
-    this.quietSamplesNeeded = opts.quietSamplesNeeded != null ? opts.quietSamplesNeeded : 2;
+    this.maxCalibration = 60;
+    this.calibrateSamples = opts.calibrateSamples != null ? opts.calibrateSamples : 15;
+    this.minIntervalMs = opts.minIntervalMs != null ? opts.minIntervalMs : 120;
     this.reset();
     this.setThresholds();
   }
@@ -45,51 +52,44 @@
     this.samples = 0;
     this.nonZeroSamples = 0;
     this.state = 'idle';
-    this.airStart = -1;
-    this.airSamples = 0;
-    this.softRise = 0;
     this.lastCountT = -1e9;
     this.lastT = null;
-    this.quiet = 0;
     this.running = false;
   };
 
   JumpCounter.prototype.setThresholds = function () {
     if (this.mode === 'gravity') {
       var b = this.gravity;
-      this.low = Math.max(2.5, Math.min(5.2, b * 0.45));     // 비행 구간(저중력) 진입: ≈4.4
-      this.impact = Math.max(b + 4.2, b * 1.40);               // 착지 충격: ≈13.7
-      this.recover = Math.max(b + 1.8, b * 1.18);              // 가라앉으면 회복 완료: ≈11.6
+      // 흔들기 피크로 인정할 편차: ≈0.6g (5.5~6.5 m/s²)
+      //  - 가만히 들고 있거나 살살 움직이는 정도(편차 < 5)는 걸러지고, 팔·손목으로 확실히 흔들면 매번 넘는다
+      this.shakeThreshold = Math.max(5.5, Math.min(6.5, b * 0.60));
+      this.returnDev = 2.8;          // 피크가 이 아래로 잦아들면 다음 흔들기를 받을 준비
     } else {
-      this.low = 0.7;
-      this.impact = 6.5;
-      this.recover = 2.2;
+      this.shakeThreshold = 6.0;     // acceleration(중력 없음) 피크
+      this.returnDev = 2.5;          // 정지(≈0)로 돌아온 것으로 보는 기준
     }
   };
 
-  // 시작 전(카운트다운)에 멈춰 있는 폰의 |a| 로 기준 중력을 보정한다.
+  // 시작 전(카운트다운)에 모은 |a| 의 중앙값으로 기준 중력을 보정한다.
+  //  - 15샘플 이상 모여야 적용한다(움직이며 시작한 1~2샘플에 기준이 끌리지 않게).
+  //  - 최대 60샘플까지 중앙값을 다시 계산하고, 기준 중력은 8.8~10.8 범위로 제한한다.
   JumpCounter.prototype.calibrate = function (mag) {
     if (mag == null) return;
-    if (this.calibration.length < 60) this.calibration.push(mag);
-    if (this.calibration.length >= 5) {
-      var arr = this.calibration.slice().sort(function (a, b) { return a - b; });
-      var med = arr[Math.floor(arr.length / 2)];
-      this.mode = med > 4 ? 'gravity' : 'linear';
-      if (this.mode === 'gravity') this.gravity = Math.max(7.5, Math.min(12.5, med));
-      this.calibrated = true;
-      this.setThresholds();
-    }
+    if (this.calibration.length < this.maxCalibration) this.calibration.push(mag);
+    if (this.calibration.length < this.calibrateSamples) return;
+    var arr = this.calibration.slice().sort(function (a, b) { return a - b; });
+    var med = arr[Math.floor(arr.length / 2)];
+    this.mode = med > 4 ? 'gravity' : 'linear';
+    if (this.mode === 'gravity') this.gravity = Math.max(8.8, Math.min(10.8, med));
+    this.calibrated = true;
+    this.setThresholds();
   };
 
   JumpCounter.prototype.start = function (t) {
     this.running = true;
     this.count = 0;
-    this.state = this.mode === 'linear' ? 'idle' : 'idle';
-    this.airStart = -1;
-    this.airSamples = 0;
-    this.softRise = 0;
+    this.state = 'idle';
     this.lastCountT = -1e9;
-    this.quiet = 0;
     this.lastT = t != null ? t : null;
     if (!this.calibrated) this.setThresholds();
   };
@@ -107,65 +107,29 @@
     if (!this.running) return;
     if (this.lastT != null && t < this.lastT) t = this.lastT;
     this.lastT = t;
-    if (this.mode === 'linear') { this._pushLinear(mag, t); return; }
 
+    // 기준(중력 모드: 보정한 g, linear 모드: 0)에서 벗어난 정도
+    var base = this.mode === 'gravity' ? this.gravity : 0;
+    var dev = Math.abs(mag - base);
     var sinceCount = t - this.lastCountT;
-    if (this.state === 'idle') {
-      if (mag < this.low) {
-        this.state = 'air';
-        this.airStart = t;
-        this.airSamples = 1;
-      }
-    } else if (this.state === 'air') {
-      this.airSamples += 1;
-      if (mag < this.low) {
-        this.softRise = 0;
-      } else if (mag >= this.impact) {
-        if (this.airSamples >= 2 && sinceCount >= this.minIntervalMs) {
-          this.count += 1;
-          this.lastCountT = t;
-          this.state = 'recover';
-          this.quiet = 0;
-        } else if (sinceCount < this.minIntervalMs) {
-          // 너무 빠른 재착지(바운스) → 세지 않고 쿨다운으로
-          this.state = 'recover';
-          this.quiet = 0;
-        }
-      } else {
-        // 충격 없이 천천히 올라오는 것은 점프 착지가 아닌 흔들림으로 본다
-        this.softRise += 1;
-        if (this.softRise >= 4) this.state = 'idle';
-      }
-      if (this.state === 'air' && t - this.airStart > this.airTimeoutMs) {
-        this.state = 'idle';          // 비행이 너무 길면 점프가 아니었던 것으로 본다
-      }
-    } else if (this.state === 'recover') {
-      if (mag < this.recover) this.quiet += 1; else this.quiet = 0;
-      if (sinceCount >= this.minIntervalMs && this.quiet >= this.quietSamplesNeeded) {
-        this.state = 'idle';
-      } else if (sinceCount >= this.recoverTimeoutMs) {
-        this.state = 'idle';
-      }
-    }
-  };
 
-  // 중력 없는 acceleration 만 주는 기기용 대체 경로: 큰 피크 + 정숙 구간으로 센다.
-  JumpCounter.prototype._pushLinear = function (mag, t) {
-    var sinceCount = t - this.lastCountT;
-    if (this.state === 'idle') {
-      if (mag < this.low) {
-        this.quiet += 1;
-        if (this.quiet >= 2) this.state = 'armed';
-      } else {
-        this.quiet = 0;
-      }
-    } else if (this.state === 'armed') {
-      if (mag > this.impact && sinceCount >= 380) {
+    if (this.state === 'recover') {
+      // 쿨다운이 지났는데도 아직 크게 벗어나 있으면 이어지는 흔들기로 보고 한 번 더 센다
+      if (sinceCount >= this.minIntervalMs && dev >= this.shakeThreshold) {
         this.count += 1;
         this.lastCountT = t;
-        this.state = 'idle';
-        this.quiet = 0;
+        return;
       }
+      // 피크가 잦아들었거나(복귀) 쿨다운이 지나면 다음 피크를 받을 준비
+      if (dev < this.returnDev || sinceCount >= this.minIntervalMs) this.state = 'idle';
+      return;
+    }
+
+    // idle: 편차가 임계값을 넘고 쿨다운이 지났으면 1회
+    if (dev >= this.shakeThreshold && sinceCount >= this.minIntervalMs) {
+      this.count += 1;
+      this.lastCountT = t;
+      this.state = 'recover';
     }
   };
 

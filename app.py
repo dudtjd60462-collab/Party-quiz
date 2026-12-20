@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""party-quiz — 단체 실시간 개인전 (종목 A 초성 퀴즈 + 종목 B 점프 대결)
+"""party-quiz — 단체 실시간 개인전 (종목 A 초성 퀴즈 + 종목 B 흔들기 대결)
 
 실행 (로컬 개발):   python app.py            (기본 포트 5050, PORT 환경변수로 변경)
 실행 (배포/운영):   gunicorn -c gunicorn.conf.py app:app

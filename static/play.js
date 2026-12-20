@@ -1,4 +1,4 @@
-/* 참가자 화면: 입장 → 로비 → 초성 퀴즈(초성만 보고 단어 1개 적기, 겹칠수록 고득점) → 점프 대결(가속도 센서) → 최종 결과 */
+/* 참가자 화면: 입장 → 로비 → 초성 퀴즈(초성만 보고 단어 1개 적기, 겹칠수록 고득점) → 흔들기 대결(가속도 센서) → 최종 결과 */
 (function () {
   'use strict';
   var h = PQ.h, clear = PQ.clear, fmt = PQ.fmt;
@@ -22,10 +22,10 @@
   var sensorError = '';
 
   var SENSOR_MSG = {
-    unsupported: '이 폰에서는 점프 센서를 쓸 수 없어요. (가속도 센서 DeviceMotion 을 지원하지 않는 브라우저예요)',
-    permission_denied: '센서 권한을 허용하지 않아 점프 횟수를 셀 수 없어요. 이 폰에서는 이번 판에 참여할 수 없어요.',
-    no_events: '이 폰에서 가속도 센서 값을 받을 수 없어요. 점프 횟수를 셀 수 없어요.',
-    no_sensor: '이 폰에서 가속도 센서 값을 받을 수 없어요. 점프 횟수를 셀 수 없어요.'
+    unsupported: '이 폰에서는 흔들기 센서를 쓸 수 없어요. (가속도 센서 DeviceMotion 을 지원하지 않는 브라우저예요)',
+    permission_denied: '센서 권한을 허용하지 않아 흔들기 횟수를 셀 수 없어요. 이 폰에서는 이번 판에 참여할 수 없어요.',
+    no_events: '이 폰에서 가속도 센서 값을 받을 수 없어요. 흔들기 횟수를 셀 수 없어요.',
+    no_sensor: '이 폰에서 가속도 센서 값을 받을 수 없어요. 흔들기 횟수를 셀 수 없어요.'
   };
 
   try { nickDraft = localStorage.getItem('pq_nick') || ''; } catch (e) {}
@@ -163,7 +163,7 @@
     }
   }
 
-  // ------------------------------------------------------------ 점프 대결 (DeviceMotion)
+  // ------------------------------------------------------------ 흔들기 대결 (DeviceMotion)
 
   function onJumpStart() {
     if (jumpSession) return;
@@ -316,7 +316,7 @@
       setTimer('timeNumV', 'timeNum', 'timeFill', 'timeBar', s.deadline - now, s.duration_ms);
       return;
     }
-    // ---- 종목 B: 점프 대결
+    // ---- 종목 B: 흔들기 대결
     if (!jumpSession) {
       setTimer('timeNumV', 'timeNum', 'timeFill', 'timeBar', s.deadline - now, s.duration_ms);
       return;
@@ -449,7 +449,7 @@
     });
     return h('div', { style: { display: 'flex', 'flex-direction': 'column', gap: '12px' } }, [
       h('div', { class: 'center' }, [
-        h('div', { class: 'logo-emoji', text: '🎯🦘' }),
+        h('div', { class: 'logo-emoji', text: '🎯🫨' }),
         h('h1', { class: 'title-big', text: '파티 퀴즈 대결' }),
         h('p', { class: 'muted-light' }, ['방 코드 ', h('b', { text: CODE || '-' })])
       ]),
@@ -462,7 +462,7 @@
         joinError ? h('p', { class: 'err-box', style: { 'margin-top': '10px' }, text: joinError }) : null,
         connStatus !== 'open' && wsLink ? h('p', { class: 'muted center', style: { 'margin-top': '8px' }, text: '연결하는 중…' }) : null
       ]),
-      h('div', { class: 'card-dark center' }, h('p', { class: 'muted-light', text: '🎯 초성 퀴즈 · 🦘 점프 대결 두 종목 개인전! 폰이 꼭 필요해요.' }))
+      h('div', { class: 'card-dark center' }, h('p', { class: 'muted-light', text: '🎯 초성 퀴즈 · 🫨 흔들기 대결 두 종목 개인전! 폰이 꼭 필요해요.' }))
     ]);
   }
 
@@ -485,7 +485,7 @@
       h('div', { class: 'card' }, [
         h('h2', { text: '🎮 오늘의 경기 (개인전)' }),
         h('p', null, [h('b', { text: '🎯 초성 퀴즈' }), ' — 초성만 보고 단어 1개 적기 (20초) · 겹칠수록 고득점!']),
-        h('p', null, [h('b', { text: '🦘 점프 대결' }), ' — 폰을 들고 15초 제자리 점프! 폰이 횟수를 세요']),
+        h('p', null, [h('b', { text: '🫨 흔들기 대결' }), ' — 폰을 들고 15초 힘껏 흔들기! 폰이 흔든 횟수를 세요']),
         h('p', { class: 'muted', text: '두 종목 점수를 합쳐 순위를 매겨요. 초성 퀴즈는 같은 단어를 낸 친구가 많을수록 점수가 높아요!' })
       ])
     ]);
@@ -650,18 +650,18 @@
     }));
   }
 
-  // ---------- 점프 대결: 준비(intro) ----------
+  // ---------- 흔들기 대결: 준비(intro) ----------
   function introView() {
     var j = state.intro.jump;
     return [
       topbar(),
       h('div', { class: 'card center' }, [
-        h('div', { class: 'jump-emoji', text: '🦘' }),
-        h('h2', { class: 'title-big', text: '다음 종목: 점프 대결' }),
+        h('div', { class: 'jump-emoji', text: '🫨' }),
+        h('h2', { class: 'title-big', text: '다음 종목: 흔들기 대결' }),
         h('ul', { class: 'rules', style: { 'text-align': 'left' } }, [
           h('li', { text: '호스트가 시작하면 화면에 [시작] 버튼이 나타나요.' }),
-          h('li', { text: '[시작]을 누르면 ' + (j.duration_ms / 1000) + '초 동안 제자리에서 점프!' }),
-          h('li', { text: '폰을 꼭 잡고 허리 높이로 들어요. 폰이 점프 횟수를 세어요.' }),
+          h('li', { text: '[시작]을 누르면 ' + (j.duration_ms / 1000) + '초 동안 폰을 힘껏 흔들기!' }),
+          h('li', { text: '폰을 꼭 잡고 팔로 크게 흔들어요. 폰이 흔든 횟수를 세어요.' }),
           h('li', { text: '점수 = 횟수 × ' + fmt(j.points_per_jump) + '점 + 최다 기록 보너스 ' + fmt(j.first_place_bonus) + '점' })
         ]),
         h('p', { class: 'warn-box', style: { 'text-align': 'left' }, text: '⚠️ 주변 사람·물건과 부딪히지 않게 안전한 자리를 잡아요.' })
@@ -670,7 +670,7 @@
     ];
   }
 
-  // ---------- 점프 대결: 진행 ----------
+  // ---------- 흔들기 대결: 진행 ----------
   function jumpQuestionView() {
     var s = state, j = s.jump, my = s.my, jp = my.jump || { state: 'none' };
     var now = Date.now() + offset;
@@ -682,13 +682,13 @@
       return [
         topbar(),
         h('div', { class: 'card center' }, [
-          h('div', { class: 'jump-emoji', text: '🦘' }),
-          h('h2', { class: 'title-big', text: '점프 대결' }),
-          h('p', { class: 'hint', text: (j.duration_ms / 1000) + '초 동안 제자리에서 점프!' }),
+          h('div', { class: 'jump-emoji', text: '🫨' }),
+          h('h2', { class: 'title-big', text: '흔들기 대결' }),
+          h('p', { class: 'hint', text: (j.duration_ms / 1000) + '초 동안 폰을 힘껏 흔들어요!' }),
           h('ul', { class: 'rules', style: { 'text-align': 'left' } }, [
             h('li', { text: '폰을 꼭 잡은 채 [시작]을 누르세요.' }),
             h('li', { text: '3, 2, 1 뒤에 ' + (j.duration_ms / 1000) + '초가 시작돼요.' }),
-            h('li', { text: '폰이 점프 횟수를 자동으로 세요.' })
+            h('li', { text: '폰이 흔든 횟수를 자동으로 세요.' })
           ]),
           h('p', { class: 'muted', text: '점수 = 횟수 × ' + fmt(j.points_per_jump) + '점 + 최다 기록 보너스 ' + fmt(j.first_place_bonus) + '점' }),
           !canStart ? h('p', { class: 'warn-box', style: { 'margin-top': '8px' }, text: '시작할 시간이 부족해요. 다음 판에 도전!' }) : null
@@ -698,9 +698,9 @@
               h('div', { class: 'jump-emoji', text: '📵' }),
               h('h2', { text: '센서를 쓸 수 없어요' }),
               h('p', { class: 'err-box', text: sensorError }),
-              h('p', { class: 'muted', text: '이번 점프 대결은 기록 없이 넘어가요. (수동 입력은 지원하지 않아요) 호스트 화면을 봐 주세요.' })
+              h('p', { class: 'muted', text: '이번 흔들기 대결은 기록 없이 넘어가요. (수동 입력은 지원하지 않아요) 호스트 화면을 봐 주세요.' })
             ])
-          : h('button', { class: 'btn btn-green btn-huge', id: 'jumpStartBtn', disabled: !canStart, onclick: onJumpStart, text: '시작하기 🦘' }),
+          : h('button', { class: 'btn btn-green btn-huge', id: 'jumpStartBtn', disabled: !canStart, onclick: onJumpStart, text: '시작하기 🫨' }),
         sensorError ? null : h('p', { class: 'footer-note', text: '이 게임은 폰의 가속도 센서(DeviceMotion)를 사용해요. 센서를 쓸 수 없는 폰은 기록 없이 넘어가요.' })
       ];
     }
@@ -711,7 +711,7 @@
         h('div', { class: 'jump-stage' }, [
           h('p', { class: 'jump-lead', text: '폰을 꼭 잡고 준비!' }),
           h('div', { class: 'jump-count', id: 'cdNum', text: String(cdLeft) }),
-          h('p', { class: 'muted-light', text: '3초 뒤에 시작돼요 · 지금부터 점프 준비!' })
+          h('p', { class: 'muted-light', text: '3초 뒤에 시작돼요 · 지금부터 흔들 준비!' })
         ])
       ];
     }
@@ -721,14 +721,14 @@
       return [
         topbar(),
         h('div', { class: 'jump-stage' }, [
-          h('p', { class: 'jump-lead', text: '지금 뛰어요! 🦘' }),
+          h('p', { class: 'jump-lead', text: '지금 흔들어요! 🫨' }),
           h('div', { class: 'jump-count', id: 'jumpCount' }, [h('span', { id: 'jumpCountNum', text: String(cnt) }), h('small', null, '회')]),
           h('div', { class: 'jump-time-row' }, [
             h('span', { class: 'jump-time', id: 'jumpTimeNum', text: String(Math.max(0, Math.ceil(rem / 1000))) }),
             h('span', { class: 'jump-time-unit', text: '초 남음' })
           ]),
           h('div', { class: 'bar', id: 'jumpTimeBar', style: { height: '20px', 'margin-top': '8px' } }, h('i', { id: 'jumpTimeFill' })),
-          h('p', { class: 'muted-light', text: '폰을 꼭 잡고 계속! 시간이 0이 되면 자동으로 기록이 올라가요.' })
+          h('p', { class: 'muted-light', text: '폰을 꼭 잡고 계속 흔들어요! 시간이 0이 되면 자동으로 기록이 올라가요.' })
         ])
       ];
     }
@@ -753,7 +753,7 @@
         h('div', { class: 'jump-emoji', text: '📵' }),
         h('h2', { class: 'title-big', text: '센서를 쓸 수 없어요' }),
         h('p', { class: 'err-box', id: 'sensorErrorBox', text: msg }),
-        h('p', { class: 'muted', text: '이번 점프 대결은 기록 없이 넘어가요. (수동 입력은 지원하지 않아요) 호스트 화면을 봐 주세요.' })
+        h('p', { class: 'muted', text: '이번 흔들기 대결은 기록 없이 넘어가요. (수동 입력은 지원하지 않아요) 호스트 화면을 봐 주세요.' })
       ])
     ];
   }
@@ -763,7 +763,7 @@
     var banner;
     if (res.status === 'finished') {
       var txt = res.count + '회! +' + fmt(res.gain) + '점' + (res.bonus ? ' (1등 보너스 +' + fmt(res.bonus) + ')' : '');
-      banner = h('div', { class: 'banner good' }, [txt, h('small', null, res.count > 0 ? '점프 ' + res.count + '회 × ' + fmt(r.points_per_jump) + '점' : '다음엔 더 높이!')]);
+      banner = h('div', { class: 'banner good' }, [txt, h('small', null, res.count > 0 ? '흔들기 ' + res.count + '회 × ' + fmt(r.points_per_jump) + '점' : '다음엔 더 세게!')]);
     } else if (res.status === 'failed') {
       banner = h('div', { class: 'banner gray' }, ['센서를 쓸 수 없어 기록이 없어요', h('small', null, '이번 판은 0점으로 넘어가요')]);
     } else {
@@ -817,7 +817,7 @@
       h('div', { class: 'card center' }, [
         h('p', { class: 'muted', text: '내 최종 순위' }),
         h('div', { class: 'winner-name', id: 'myFinalRank', text: myRank + '위' }),
-        h('p', { class: 'my-final', id: 'myFinalScore', text: '총 ' + fmt(my.score) + '점' + (played.indexOf('A') >= 0 ? ' · 🎯 초성 ' + fmt(my.scores.A) + '점' : '') + (played.indexOf('B') >= 0 ? ' · 🦘 점프 ' + fmt(my.scores.B) + '점' : '') }),
+        h('p', { class: 'my-final', id: 'myFinalScore', text: '총 ' + fmt(my.score) + '점' + (played.indexOf('A') >= 0 ? ' · 🎯 초성 ' + fmt(my.scores.A) + '점' : '') + (played.indexOf('B') >= 0 ? ' · 🫨 흔들기 ' + fmt(my.scores.B) + '점' : '') }),
         myRank === 1 ? h('p', { class: 'hint', text: '🎉 축하해요, 우승!' }) : null
       ]),
       h('div', { class: 'card' }, [

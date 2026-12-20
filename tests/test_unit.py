@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""단위 테스트 — 초성·단어 사전 판정, 겹침(텔레파시) 점수, 동점 처리, 데이터 검증, 방 상태 기계(퀴즈·점프·합산)
+"""단위 테스트 — 초성·단어 사전 판정, 겹침(텔레파시) 점수, 동점 처리, 데이터 검증, 방 상태 기계(퀴즈·흔들기·합산)
 
 실행:  cd game/party-quiz && python3 -m unittest tests.test_unit -v
 """
@@ -187,9 +187,9 @@ class DataTests(unittest.TestCase):
             self.assertTrue(all("가" <= ch <= "힣" for ch in w))
 
     def test_jump_config(self):
-        self.assertEqual(JUMP["duration_ms"], 15000)   # 점프 15초
+        self.assertEqual(JUMP["duration_ms"], 15000)   # 흔들기 15초
         self.assertEqual(QUESTIONS["default_time_limit_ms"], 20000)   # 초성 20초
-        self.assertEqual(JUMP["max_jumps_per_second"], 5)
+        self.assertEqual(JUMP["max_jumps_per_second"], 10)
         self.assertGreater(JUMP["round_window_ms"], JUMP["duration_ms"])
         bad = dict(JUMP, max_jumps_per_second=0)
         with self.assertRaises(ValueError):
@@ -285,8 +285,9 @@ class ScoringTests(unittest.TestCase):
 
     def test_jump_score(self):
         self.assertEqual(jump_score(0, JUMP), 0)
-        self.assertEqual(jump_score(30, JUMP), 3000)
-        self.assertEqual(jump_score(30, JUMP, is_first=True), 3500)
+        self.assertEqual(jump_score(30, JUMP), 30 * 50)
+        self.assertEqual(jump_score(30, JUMP, is_first=True), 30 * 50 + 500)
+        self.assertEqual(jump_score(150, JUMP, is_first=True), 150 * 50 + 500)
         self.assertEqual(jump_score(30, JUMP, is_first=True), 30 * JUMP["points_per_jump"] + JUMP["first_place_bonus"])
 
     def test_clean_nickname(self):
@@ -750,9 +751,9 @@ class RoomJumpTests(unittest.TestCase):
         self.assertEqual(s["max_count"], 30)
         self.assertEqual(s["finished_count"], 3)
         self.assertEqual(s["capped_count"], 0)
-        self.assertEqual(p1.scores["B"], 30 * 100 + 500)
-        self.assertEqual(p2.scores["B"], 30 * 100 + 500)
-        self.assertEqual(p3.scores["B"], 20 * 100)
+        self.assertEqual(p1.scores["B"], 30 * 50 + 500)
+        self.assertEqual(p2.scores["B"], 30 * 50 + 500)
+        self.assertEqual(p3.scores["B"], 20 * 50)
         self.assertEqual(set(s["bonus_winners"]), {p1.nickname, p2.nickname})
         self.assertEqual(p1.hits["B"], 30)
         self.assertEqual([p.nickname for p in r.ranked_players()][0], p1.nickname)
@@ -782,14 +783,14 @@ class RoomJumpTests(unittest.TestCase):
         r.jump_start(p1); self._simulate_elapsed(p1, 15.0)
         self.assertTrue(r.jump_finish(p1, 200)[0])
         jp = r.round_jumps[p1.id]
-        self.assertEqual(jp["count"], 75)
+        self.assertEqual(jp["count"], 150)   # 15초 × 10회/초
         self.assertEqual(jp["raw_count"], 200)
         self.assertTrue(jp["capped"])
         self.assertIn("capped", jp["flags"])
         r.jump_start(p2); self._simulate_elapsed(p2, 5.0)
-        self.assertTrue(r.jump_finish(p2, 40)[0])
+        self.assertTrue(r.jump_finish(p2, 60)[0])
         jp2 = r.round_jumps[p2.id]
-        self.assertEqual(jp2["count"], 25)
+        self.assertEqual(jp2["count"], 50)   # 5초 × 10회/초
         self.assertTrue(jp2["capped"])
         self.assertIn("early", jp2["flags"])
         r.jump_start(p3); self._simulate_elapsed(p3, 15.2)
@@ -800,16 +801,16 @@ class RoomJumpTests(unittest.TestCase):
         self.assertEqual(jp3["flags"], [])
         p4, _ = join(r, "라")
         r.jump_start(p4); self._simulate_elapsed(p4, 20.5)
-        self.assertTrue(r.jump_finish(p4, 80)[0])
+        self.assertTrue(r.jump_finish(p4, 200)[0])
         self.assertIn("late", r.round_jumps[p4.id]["flags"])
-        self.assertEqual(r.round_jumps[p4.id]["count"], 75)
+        self.assertEqual(r.round_jumps[p4.id]["count"], 150)
         r.resolve_round()
         v = r.player_view(p1)
         self.assertTrue(v["my"]["result"]["capped"])
         self.assertEqual(v["my"]["result"]["raw_count"], 200)
         self.assertEqual(r.round_summary["capped_count"], 3)
-        self.assertEqual(p1.scores["B"], 75 * 100 + 500)
-        self.assertEqual(p3.scores["B"], 30 * 100)
+        self.assertEqual(p1.scores["B"], 150 * 50 + 500)
+        self.assertEqual(p3.scores["B"], 30 * 50)
 
     def test_sensor_abort_and_none(self):
         r = self._begin_jump()
@@ -899,7 +900,7 @@ class FullGameTests(unittest.TestCase):
         ok, err = r.host_next(r._round_no())
         self.assertTrue(ok, err)
 
-        # 점프 대결 준비(intro)
+        # 흔들기 대결 준비(intro)
         self.assertEqual(r.phase, "intro")
         self.assertEqual(r.current_game, "B")
         self.assertEqual(r.host_view()["next_game"], "B")
@@ -909,22 +910,22 @@ class FullGameTests(unittest.TestCase):
         r.jump_start(p1); r.jump_start(p2)
         r.round_jumps[p1.id]["started_mono"] -= 15.0
         r.round_jumps[p2.id]["started_mono"] -= 15.0
-        r.jump_finish(p1, 10)      # 1,000
-        r.jump_finish(p2, 40)      # 4,000 + 500 = 4,500
+        r.jump_finish(p1, 10)      # 500
+        r.jump_finish(p2, 40)      # 2,000 + 500 = 2,500
         self.assertTrue(r.all_connected_done())
         out = r.tick()
         self.assertEqual(r.phase, "reveal")
         self.assertTrue(out)
-        self.assertEqual(p2.scores["B"], 4500)
-        self.assertEqual(p1.scores["B"], 1000)
+        self.assertEqual(p2.scores["B"], 2500)
+        self.assertEqual(p1.scores["B"], 500)
         ok, err = r.host_next(r._round_no())
         self.assertTrue(ok, err)
         self.assertEqual(r.phase, "final")
         f = r.host_view()["final"]
         self.assertEqual(f["games_played"], ["A", "B"])
         self.assertEqual(f["ranking"][0]["nickname"], p2.nickname)
-        self.assertEqual(f["ranking"][0]["score"], 1300 + 4500)
-        self.assertEqual(f["ranking"][1]["score"], 1300 + 1000)
+        self.assertEqual(f["ranking"][0]["score"], 1300 + 2500)
+        self.assertEqual(f["ranking"][1]["score"], 1300 + 500)
         vp = r.player_view(p2)
         self.assertEqual(vp["final"]["my_rank"], 1)
         self.assertEqual(vp["final"]["winner"]["nickname"], p2.nickname)
@@ -967,7 +968,7 @@ class FullGameTests(unittest.TestCase):
         r.tick()
         r.host_next(r._round_no())
         self.assertEqual(r.phase, "final")
-        self.assertEqual(p1.scores["B"], 1500)
+        self.assertEqual(p1.scores["B"], 10 * 50 + 500)
         self.assertTrue(r.host_restart()[0])
         self.assertEqual(r.phase, "lobby")
         self.assertEqual(p1.scores, {"A": 0, "B": 0})

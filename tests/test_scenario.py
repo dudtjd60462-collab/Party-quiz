@@ -13,7 +13,7 @@
     겹침·단독 점수 반영, 전원 응답 시 자동 공개, 제한시간 종료 시 자동 공개(20초), 호스트 일찍 공개,
     답 변경 불가, 한글 외 입력 거부
   - 재접속 복구: 새로고침(토큰) / 닉네임만으로 이어받기
-  - 종목 B(점프 대결): intro → 시작 → 15초 시간창 → 기록 제출, 서버 시간창·초당 5회 상한,
+  - 종목 B(흔들기 대결): intro → 시작 → 15초 시간창 → 기록 제출, 서버 시간창·초당 10회 상한,
     센서 불가 처리, 전원 완료 시 자동 공개
   - 두 종목 합산 최종 순위 + 새 게임(로비) 초기화
 
@@ -399,15 +399,15 @@ def main():
         check(r5["solo_count"] == 0 and r5["word_kinds"] == 1, "A-5 단독 0 · 단어 1종")
         host.send({"type": "host:next", "round_no": 5})
         intro = [p["conn"].wait(lambda x: x.get("t") == "state" and x.get("phase") == "intro") for p in players]
-        check(intro[0]["next_game"] == "B" and intro[0]["intro"]["jump"]["duration_ms"] == 15000, "A 종료 → 점프 대결 intro(15초)")
+        check(intro[0]["next_game"] == "B" and intro[0]["intro"]["jump"]["duration_ms"] == 15000, "A 종료 → 흔들기 대결 intro(15초)")
         host_intro = host.wait(lambda x: x.get("t") == "state" and x.get("phase") == "intro")
         check(host_intro["intro"]["game"] == "B", "호스트 intro 화면")
 
-        print("== 9. 종목 B(점프 대결): 시작 → 15초 시간창 → 기록 제출 ==")
+        print("== 9. 종목 B(흔들기 대결): 시작 → 15초 시간창 → 기록 제출 ==")
         host.send({"type": "host:next", "round_no": 6})
         jq = wait_question([p["conn"] for p in players], 6)
-        check(jq[0]["game"] == "B" and jq[0]["my"]["jump"]["state"] == "none", "점프 대결 문제 단계·시작 전 상태 none")
-        check(jq[0]["jump"]["duration_ms"] == 15000 and jq[0]["jump"]["max_jumps_per_second"] == 5, "15초·초당 5회 설정")
+        check(jq[0]["game"] == "B" and jq[0]["my"]["jump"]["state"] == "none", "흔들기 대결 문제 단계·시작 전 상태 none")
+        check(jq[0]["jump"]["duration_ms"] == 15000 and jq[0]["jump"]["max_jumps_per_second"] == 10, "15초·초당 10회 설정")
         check(jq[0]["deadline"] - jq[0]["started_at"] >= 59000, "라운드 진행 창 60초")
         players[0]["conn"].send({"type": "player:jump_finish", "count": 10})
         e = players[0]["conn"].wait(lambda x: x.get("t") == "error")
@@ -415,6 +415,7 @@ def main():
         t_jump = time.time()
         for i in range(8):
             players[i]["conn"].send({"type": "player:jump_start"})
+        t9 = time.monotonic()
         players[9]["conn"].send({"type": "player:jump_start"})
         players[0]["conn"].send({"type": "player:jump_start"})
         e = players[0]["conn"].wait(lambda x: x.get("t") == "error")
@@ -426,10 +427,14 @@ def main():
         st8 = players[8]["conn"].wait(lambda x: x.get("t") == "state" and ((x.get("my") or {}).get("jump") or {}).get("state") == "failed")
         check(st8["my"]["jump"]["reason"] == "permission_denied", "센서 권한 거부 → failed")
         time.sleep(5.0)
+        el_lo = time.monotonic() - t9
         players[9]["conn"].send({"type": "player:jump_finish", "count": 500})
         st9 = players[9]["conn"].wait(lambda x: x.get("t") == "state" and ((x.get("my") or {}).get("jump") or {}).get("state") == "finished")
-        check(st9["my"]["jump"]["capped"] and st9["my"]["jump"]["count"] == 25 and st9["my"]["jump"]["raw_count"] == 500,
-              "비정상 기록(5초 만에 500회) → 상한 25회로 제한", st9["my"]["jump"])
+        el_hi = time.monotonic() - t9
+        cap_lo, cap_hi = int(el_lo * 10), int(el_hi * 10.0 + 1)
+        n9 = st9["my"]["jump"]["count"]
+        check(st9["my"]["jump"]["capped"] and cap_lo <= n9 <= cap_hi and st9["my"]["jump"]["raw_count"] == 500,
+              "비정상 기록(5초 만에 500회) → 초당 10회 상한으로 제한", (n9, cap_lo, cap_hi, st9["my"]["jump"]))
         check(host.recv(timeout=0.2) is not None or True, "호스트 진행 상태 수신")
         counts = [30, 72, 45, 20, 61, 12, 38, 55]
         remain = 15.4 - (time.time() - t_jump)
@@ -443,11 +448,11 @@ def main():
                 rv4.append(players[i]["conn"].wait(lambda x: x.get("t") == "state" and x.get("phase") == "reveal" and x.get("round_no") == 6))
             except TimeoutError:
                 last = players[i]["conn"].history[-4:]
-                raise AssertionError("참가자%d(%s)가 점프 공개를 받지 못했어요. 최근 수신: %s" % (
+                raise AssertionError("참가자%d(%s)가 흔들기 공개를 받지 못했어요. 최근 수신: %s" % (
                     i + 1, players[i]["nick"],
                     [(m.get("t"), m.get("phase"), m.get("round_no"), ((m.get("my") or {}).get("jump") or {}).get("state")) for m in last]))
         host_jr = host.wait(lambda x: x.get("t") == "state" and x.get("phase") == "reveal" and x.get("round_no") == 6, timeout=2)
-        check(host_jr["reveal"]["game"] == "B", "호스트 점프 공개 동기화")
+        check(host_jr["reveal"]["game"] == "B", "호스트 흔들기 공개 동기화")
         rvb = rv4[0]["reveal"]
         check(rvb["game"] == "B" and rvb["max_count"] == 72, "최다 기록 72회(=1번)", rvb["max_count"])
         check(rvb["finished_count"] == 9 and rvb["failed_count"] == 1 and rvb["none_count"] == 0,
@@ -456,14 +461,14 @@ def main():
         check(set(rvb["bonus_winners"]) == {players[1]["nick"]}, "1등 보너스 → 72회 참가자")
         res = [rv4[i]["my"]["result"] for i in range(8)]
         for i in range(8):
-            exp_gain = counts[i] * 100 + (500 if i == 1 else 0)
+            exp_gain = counts[i] * 50 + (500 if i == 1 else 0)
             check(res[i]["gain"] == exp_gain and res[i]["count"] == counts[i] and not res[i]["capped"],
                   "%s: %d회 → %d점" % (players[i]["nick"], counts[i], exp_gain))
             check(14950 <= res[i]["elapsed_ms"] <= 15700, "%s 시간창 검증 통과" % players[i]["nick"], res[i]["elapsed_ms"])
             check(res[i]["status"] == "finished", "%s 상태 finished" % players[i]["nick"])
         rv9 = players[9]["conn"].wait(lambda x: x.get("t") == "state" and x.get("phase") == "reveal" and x.get("round_no") == 6)
-        check(rv9["my"]["result"]["gain"] == 25 * 100 and rv9["my"]["result"]["capped"] is True,
-              "상한된 참가자 점수 2,500점·capped 표시", rv9["my"]["result"]["gain"])
+        check(rv9["my"]["result"]["gain"] == n9 * 50 and rv9["my"]["result"]["capped"] is True,
+              "상한된 참가자 점수 = 상한 횟수 × 50점·capped 표시", (rv9["my"]["result"]["gain"], n9))
         check(rv9["my"]["result"]["status"] == "finished" and "early" in rv9["my"]["result"]["flags"], "조기 종료 플래그(early)")
         rv8 = rv4[8]
         check(rv8["my"]["result"]["status"] == "failed" and rv8["my"]["result"]["gain"] == 0, "센서 불가 참가자 0점")
@@ -481,8 +486,8 @@ def main():
         # 합산 점수 = 각 라운드 gain 합 (A-1,A-3,A-4,A-5 + B) 로 검증
         for i, p in enumerate(players):
             row = next(r for r in hf["ranking"] if r["nickname"] == p["nick"])
-            b_gain = (counts[i] * 100 + (500 if i == 1 else 0)) if i < 8 else (2500 if i == 9 else 0)
-            check(row["scores"]["B"] == b_gain, "%s B 점수 = 점프 기록 환산" % p["nick"], (row["scores"]["B"], b_gain))
+            b_gain = (counts[i] * 50 + (500 if i == 1 else 0)) if i < 8 else (n9 * 50 if i == 9 else 0)
+            check(row["scores"]["B"] == b_gain, "%s B 점수 = 흔들기 기록 환산" % p["nick"], (row["scores"]["B"], b_gain))
         winner_row = hf["ranking"][0]
         winner_final = [f for f in finals if f["my"]["nickname"] == winner_row["nickname"]][0]["final"]
         check(winner_final["winner"]["nickname"] == winner_row["nickname"] and winner_final["my_rank"] == 1, "우승자·내 순위 일치")

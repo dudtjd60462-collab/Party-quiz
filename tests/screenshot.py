@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """브라우저(Playwright Chromium)로 호스트·참가자 화면을 휴대폰 폭(390×844)에서 실제로 열고
-전체 흐름(로비 → 초성 퀴즈(텔레파시 단어 대결) → 점프 대결 → 최종 결과)을 진행하며 스크린샷을 저장한다.
+전체 흐름(로비 → 초성 퀴즈(텔레파시 단어 대결) → 흔들기 대결 → 최종 결과)을 진행하며 스크린샷을 저장한다.
 
 - 종목 A: 초성만 보고 단어 1개 입력. 1라운드는 민수·지우·도윤이 같은 단어(3명 겹침 767점),
   서연이는 다른 단어(단독 300점) → '텔레파시 성공' / '혼자 다른 생각' 화면을 촬영한다.
   2라운드는 지우가 사전에 없는 단어(0점), 도윤이가 초성 불일치(0점) → 오답 화면을 촬영한다.
-- 종목 B(점프 대결)의 가속도 센서는 Chromium 헤드리스에 없으므로, 테스트에서 합성 devicemotion
-  이벤트(tests/motion_sim.js 와 같은 파형)를 주입해 클라이언트 카운터·화면 전환을 실제로 구동한다.
+- 종목 B(흔들기 대결)의 가속도 센서는 Chromium 헤드리스에 없으므로, 테스트에서 합성 devicemotion
+  이벤트(tests/motion_sim.js 와 같은 흔들기 파형)를 주입해 클라이언트 카운터·화면 전환을 실제로 구동한다.
   (실제 폰의 센서 정확도를 검증하는 것이 아니다.)
-- 참가자 4명: 민수/지우/도윤/서연. 서연이는 점프에서 센서 이벤트를 주지 않아 "센서를 쓸 수 없어요" 화면을 확인한다.
+- 참가자 4명: 민수/지우/도윤/서연. 서연이는 흔들기에서 센서 이벤트를 주지 않아 "센서를 쓸 수 없어요" 화면을 확인한다.
 
 실행 (이 샌드박스에서는 Chromium 라이브러리 경로가 필요):
   LD_LIBRARY_PATH=/workspace/tmp/pw/libs/usr/lib/x86_64-linux-gnu python3 tests/screenshot.py
@@ -89,19 +89,17 @@ MOTION_SHIM = r"""
   window.__pqRestStop = function () { clearInterval(window.__pqRestTimer); window.__pqRestTimer = null; };
   window.__pqSynthStart = function (opts) {
     var t0 = performance.now();
-    var jumps = [];
-    for (var i = 0; i < opts.jumpCount; i++) jumps.push(opts.startMs + i * opts.periodMs);
+    var shakes = [];
+    var waveMs = opts.waveMs || 100;
+    var amp = opts.amp || 15;
+    for (var i = 0; i < opts.shakeCount; i++) shakes.push(opts.startMs + i * opts.periodMs);
     window.__pqSynthTimer = setInterval(function () {
       var t = performance.now() - t0;
       var mag = 9.81 + (Math.random() - 0.5) * 0.5;
-      for (var j = 0; j < jumps.length; j++) {
-        var p = t - jumps[j];
-        if (p < 0 || p > 560) continue;
-        var g = 9.81;
-        if (p < 90) mag += 11 * Math.sin(Math.PI * p / 90);
-        else if (p < 300) { var k = (p - 90) / 210; mag = 2.6 + (g - 2.6) * Math.max(0, (k - 0.92) / 0.08); }
-        else if (p < 350) mag += 16 * Math.sin(Math.PI * (p - 300) / 50);
-        else { var q = p - 350; mag += 4.5 * Math.exp(-q / 90) * Math.sin(2 * Math.PI * q / 55); }
+      for (var j = 0; j < shakes.length; j++) {
+        var p = t - shakes[j];
+        if (p < 0 || p > waveMs) continue;
+        mag += amp * Math.sin(Math.PI * p / waveMs);
       }
       window.__pqEmitMotion(Math.max(0.2, mag));
     }, 16);
@@ -344,7 +342,7 @@ def main():
                         arg=qid, timeout=8000)
             check(len(round_words) == total_a, "초성 퀴즈 %d문제 완주" % total_a)
 
-            # ---------- 4) 점프 대결 intro ----------
+            # ---------- 4) 흔들기 대결 intro ----------
             host.wait_for_selector("#jumpBeginBtn", timeout=8000)
             time.sleep(0.3)
             shot(host, "15_host_jump_intro.png")
@@ -359,9 +357,9 @@ def main():
             shot(players[0]["page"], "17_player_jump_ready.png")
             shot(host, "18_host_jump_waiting.png")
 
-            synth_plan = {0: {"jumpCount": 26, "periodMs": 520, "startMs": 250},
-                          1: {"jumpCount": 18, "periodMs": 720, "startMs": 300},
-                          2: {"jumpCount": 10, "periodMs": 1200, "startMs": 400}}
+            synth_plan = {0: {"shakeCount": 26, "periodMs": 520, "startMs": 250},
+                          1: {"shakeCount": 18, "periodMs": 720, "startMs": 300},
+                          2: {"shakeCount": 10, "periodMs": 1200, "startMs": 400}}
             for i in (0, 1, 2):
                 pg = players[i]["page"]
                 pg.click("#jumpStartBtn")
@@ -387,7 +385,7 @@ def main():
             time_str = players[0]["page"].inner_text("#jumpTimeNum")
             shot(players[0]["page"], "21_player_jump_jumping.png")
             shot(host, "22_host_jump_progress.png")
-            check(cnt_mid >= 8, "점프 중 실시간 카운트 표시", "7초쯤 %d회 · 남은 %s초" % (cnt_mid, time_str))
+            check(cnt_mid >= 8, "흔들기 중 실시간 카운트 표시", "7초쯤 %d회 · 남은 %s초" % (cnt_mid, time_str))
 
             p1 = players[0]["page"]
             p1.wait_for_selector(".banner.good", timeout=14000)
@@ -398,9 +396,9 @@ def main():
             time.sleep(0.3)
             shot(host, "25_host_jump_reveal.png")
             final_txt = p1.inner_text(".banner.good")
-            check("26회" in final_txt, "합성 파형 26회 → 화면 결과 26회", final_txt.replace("\n", " / ")[:50])
+            check("26회" in final_txt, "합성 흔들기 26회 → 화면 결과 26회", final_txt.replace("\n", " / ")[:50])
             b_txt = players[1]["page"].inner_text(".banner.good")
-            check("18회" in b_txt, "합성 파형 18회 → 화면 결과 18회", b_txt.replace("\n", " / ")[:50])
+            check("18회" in b_txt, "합성 흔들기 18회 → 화면 결과 18회", b_txt.replace("\n", " / ")[:50])
 
             # ---------- 5) 최종 결과 ----------
             host.click("#nextBtn")

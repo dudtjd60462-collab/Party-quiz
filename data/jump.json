@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "title": "점프 대결",
+  "title": "흔들기 대결",
   "game": "B",
-  "description": "15초 동안 폰을 들고 제자리에서 점프한 횟수를 기기의 가속도 센서(DeviceMotionEvent)로 세어 서버로 보낸다. 점수 = 횟수 × points_per_jump, 최다 기록(0회 초과)에는 first_place_bonus 를 더한다. 서버는 시작~종료 시간창과 초당 max_jumps_per_second 회 상한으로 비정상 기록을 제한한다.",
+  "description": "15초 동안 폰을 힘껏 흔든 횟수를 기기의 가속도 센서(DeviceMotionEvent)로 세어 서버로 보낸다. 점수 = 횟수 × points_per_jump, 최다 기록(0회 초과)에는 first_place_bonus 를 더한다. 서버는 시작~종료 시간창과 초당 max_jumps_per_second 회 상한으로 비정상 기록을 제한한다.",
   "duration_ms": 15000,
   "countdown_s": 3,
-  "points_per_jump": 100,
+  "points_per_jump": 50,
   "first_place_bonus": 500,
-  "max_jumps_per_second": 5,
+  "max_jumps_per_second": 10,
   "round_window_ms": 60000,
   "finish_grace_ms": 5000,
   "min_valid_finish_ms": 14000

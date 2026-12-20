@@ -1,10 +1,9 @@
-/* 합성 가속도 파형 생성기 (점프 카운터 테스트·스크린샷 시뮬레이션용)
+/* 합성 가속도 파형 생성기 (흔들기 카운터 테스트·스크린샷 시뮬레이션용)
  *
- * 한 번의 점프 파형 (중력 포함 크기 |a|, 정지 시 ≈ 9.81):
- *   0~90ms    발구름: +push * sin
- *   90~300ms  비행(저중력): |a| 가 airMin 근처로 떨어짐
- *   300~365ms 착지: +land * sin (큰 피크)
- *   365~560ms 바운스 진동: ring * exp(-q/90) * sin(2π q / 55)  ← 중복 카운트 유혹 구간
+ * 흔들기 한 번의 파형 (중력 포함 크기 |a|, 정지 시 ≈ 9.81):
+ *   0~waveMs     피크: |a| 가 기준(g)에서 amp 만큼 벗어났다가 제자리로 돌아온다: g + amp·sin(π p / waveMs)
+ *   backswing    true 면 뒤이어 반대 방향(아래로)으로 내려갔다 오는 반주기가 한 번 더 붙는다 (왕복 흔들기)
+ *   linear 모드  중력이 빠진 acceleration: 기준 0 에서 같은 모양(정지 시 0)
  */
 (function (root) {
   'use strict';
@@ -17,7 +16,7 @@
     };
   }
 
-  function jumpTimes(count, startMs, periodMs, jitterMs, seed) {
+  function shakeTimes(count, startMs, periodMs, jitterMs, seed) {
     var r = lcg(seed || 7);
     var t = startMs, list = [];
     for (var i = 0; i < count; i++) {
@@ -27,53 +26,41 @@
     return list;
   }
 
-  // opts: {durationMs, hz, gravity, jumpStarts, push, land, airMin, ring, noise, seed, linear}
+  // opts: {durationMs, hz, gravity, shakes, amp, waveMs, backswing, noise, seed, linear}
   function synth(opts) {
     opts = opts || {};
     var durationMs = opts.durationMs != null ? opts.durationMs : 15000;
     var hz = opts.hz || 60;
     var g = opts.gravity != null ? opts.gravity : 9.81;
-    var jumps = opts.jumpStarts || [];
-    var push = opts.push != null ? opts.push : 11;
-    var land = opts.land != null ? opts.land : 16;
-    var airMin = opts.airMin != null ? opts.airMin : 2.6;
-    var ring = opts.ring != null ? opts.ring : 4.5;
+    var shakes = opts.shakes || [];
+    var amp = opts.amp != null ? opts.amp : 15;
+    var waveMs = opts.waveMs != null ? opts.waveMs : 100;
+    var backswing = !!opts.backswing;
     var noise = opts.noise != null ? opts.noise : 0.5;
     var linear = !!opts.linear;
     var rnd = lcg(opts.seed != null ? opts.seed : 12345);
     var out = [];
     var step = 1000 / hz;
+    var cycleMs = backswing ? waveMs * 2 : waveMs;
     for (var t = 0; t <= durationMs; t += step) {
       var base = linear ? 0 : g;
       var mag = base + rnd() * 2 * noise;
-      for (var i = 0; i < jumps.length; i++) {
-        var p = t - jumps[i];
-        if (p < 0 || p > 560) continue;
-        if (linear) {
-          // 중력이 빠진 가속도: 정지 시 0, 발구름·착지에서만 큰 값
-          if (p < 90) mag += push * Math.sin(Math.PI * p / 90);
-          else if (p < 300) mag = Math.abs(mag) * 0.3;
-          else if (p < 350) mag += (land + 4) * Math.sin(Math.PI * (p - 300) / 50);
-          else { var q0 = p - 350; mag += ring * 0.4 * Math.exp(-q0 / 90) * Math.sin(2 * Math.PI * q0 / 55); }
-          continue;
-        }
-        if (p < 90) {
-          mag += push * Math.sin(Math.PI * p / 90);
-        } else if (p < 300) {
-          var k = (p - 90) / 210;
-          mag = airMin + (g - airMin) * Math.max(0, (k - 0.92) / 0.08) + rnd() * 2 * noise;
-        } else if (p < 350) {
-          mag += land * Math.sin(Math.PI * (p - 300) / 50);
+      for (var i = 0; i < shakes.length; i++) {
+        var p = t - shakes[i];
+        if (p < 0 || p > cycleMs) continue;
+        if (p < waveMs) {
+          // 위로 솟는 피크
+          mag += amp * Math.sin(Math.PI * p / waveMs);
         } else {
-          var q = p - 350;
-          mag += ring * Math.exp(-q / 90) * Math.sin(2 * Math.PI * q / 55);
+          // 반대 방향(아래) 반주기 — 중력 포함 모드는 0 아래로는 내려가지 않는다
+          var dip = amp * Math.sin(Math.PI * (p - waveMs) / waveMs);
+          mag = linear ? mag - dip : Math.max(0, mag - dip);
         }
       }
-      var m = Math.max(0, mag);
-      out.push({ t: Math.round(t * 100) / 100, mag: m });
+      out.push({ t: Math.round(t * 100) / 100, mag: Math.max(0, mag) });
     }
     return out;
   }
 
-  root.MotionSim = { synth: synth, jumpTimes: jumpTimes };
+  root.MotionSim = { synth: synth, shakeTimes: shakeTimes, jumpTimes: shakeTimes };
 })(typeof window !== 'undefined' ? window : globalThis);
