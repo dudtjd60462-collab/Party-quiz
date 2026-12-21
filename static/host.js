@@ -15,6 +15,9 @@
   var busyUntil = 0;
   var lastAct = { type: '', t: 0 };
   var cfg = null;           // { A: bool, B: bool, countA: number }
+  var rPrizeDraft = null;   // 경품 룰렛 입력값 (null 이면 서버 상태에서 초기화)
+  var rExcludeDraft = null;
+  var rouletteAnim = null;  // requestAnimationFrame id
 
   function toast(msg) {
     toastMsg = msg;
@@ -115,6 +118,12 @@
   // ------------------------------------------------------------ 렌더
 
   function render() {
+    var active = document.activeElement;
+    var activeId = active && active.id ? active.id : null;
+    var selStart = null, selEnd = null;
+    if (activeId && active.setSelectionRange) {
+      try { selStart = active.selectionStart; selEnd = active.selectionEnd; } catch (e) {}
+    }
     clear(app);
     if (MISSING) { PQ.append(app, notFoundView('방을 찾을 수 없어요', '방 코드 ' + MISSING + ' 인 방이 없어요. 방이 만료됐거나 주소가 잘못됐어요.')); PQ.append(app, connBanner()); return; }
     if (!CODE) {
@@ -140,6 +149,24 @@
       return;
     }
     if (!cfg) cfg = { A: true, B: true, countA: (state.defaults && state.defaults.counts.A) || 10 };
+
+    if (!state.roulette) { rPrizeDraft = null; rExcludeDraft = null; }
+    if (state.roulette) {
+      cancelRouletteAnim();
+      var rv = hostRouletteView();
+      for (var r = 0; r < rv.length; r++) if (rv[r]) PQ.append(app, rv[r]);
+      PQ.append(app, connBanner());
+      PQ.append(app, toastEl());
+      afterRouletteRender();
+      if (activeId === 'roulettePrize') {
+        var pel = document.getElementById(activeId);
+        if (pel) {
+          try { pel.focus({ preventScroll: true }); } catch (e) {}
+          if (selStart != null) { try { pel.setSelectionRange(selStart, selEnd); } catch (e) {} }
+        }
+      }
+      return;
+    }
 
     var parts;
     if (state.phase === 'lobby') {
@@ -182,12 +209,15 @@
 
   function topbar() {
     var s = state;
-    return h('div', { class: 'topbar' }, h('div', { class: 'topbar-line' }, [
-      h('span', { class: 'chip chip-yellow', text: PQ.gameLabel(s.game) }),
-      h('span', { class: 'chip', text: '문제 ' + s.round_no + ' / ' + s.total_rounds }),
-      h('span', { class: 'chip', text: '👥 ' + s.connected_count + '/' + s.player_count }),
-      h('span', { class: 'chip', text: '방 ' + s.code })
-    ]));
+    return h('div', { class: 'topbar' }, [
+      h('div', { class: 'topbar-line' }, [
+        h('span', { class: 'chip chip-yellow', text: PQ.gameLabel(s.game) }),
+        h('span', { class: 'chip', text: '문제 ' + s.round_no + ' / ' + s.total_rounds }),
+        h('span', { class: 'chip', text: '👥 ' + s.connected_count + '/' + s.player_count }),
+        h('span', { class: 'chip', text: '방 ' + s.code })
+      ]),
+      h('button', { class: 'btn btn-sm btn-roulette', id: 'rouletteOpenBtn', text: '🎁 경품 룰렛', onclick: rouletteOpenAction })
+    ]);
   }
 
   function timerCard(numId, numWrapId) {
@@ -253,6 +283,11 @@
         h('p', { class: 'muted', text: '둘 다 고르면 초성 퀴즈 → 흔들기 대결 순서로 이어서 하고, 두 종목 점수를 합산해 순위를 매겨요. 초성 퀴즈는 초성만 보고 단어 1개 적기 — 같은 단어를 낸 사람이 많을수록 점수가 높아요(전원 일치 1,000점).' }),
         h('button', { class: 'btn btn-yellow btn-huge', id: 'startBtn', disabled: !canStart, onclick: startGame, text: '게임 시작 ▶' }),
         !s.connected_count ? h('p', { class: 'muted center', text: '참가자가 한 명 이상 들어오면 시작할 수 있어요.' }) : null
+      ]),
+      h('div', { class: 'card' }, [
+        h('h2', { text: '🎁 경품 룰렛 (럭키드로우)' }),
+        h('p', { class: 'muted', text: '게임 진행과 상관없이 언제든 열어서 경품을 추첨할 수 있어요. 게임을 시작한 뒤에도 상단 [🎁 경품 룰렛] 버튼으로 열 수 있어요.' }),
+        h('button', { class: 'btn btn-pink', id: 'rouletteOpenBtn', text: '🎁 경품 룰렛 열기', onclick: rouletteOpenAction })
       ]),
       h('div', { class: 'card' }, [
         h('button', { class: 'btn btn-sm btn-ghost', style: { width: '100%', 'min-height': '44px', 'font-size': '14px' }, text: '🔑 호스트 링크 복사 (다른 기기에서 이어하기)', onclick: function () { copyText(hostLink, '호스트 링크를 복사했어요. 다른 기기에서 열면 이어서 진행할 수 있어요.'); } })
@@ -486,10 +521,245 @@
         ]))
       ]),
       h('div', { class: 'card' }, [
+        h('h2', { text: '🎁 경품 룰렛 추첨' }),
+        h('p', { class: 'muted', text: '순위와 별개로 경품을 추첨해요. 경품명을 적고 [돌리기! 🎰]를 누르면 3~4초 동안 룰렛이 돌아요.' }),
+        h('button', { class: 'btn btn-pink btn-huge', id: 'rouletteOpenBtn', text: '🎁 경품 룰렛 열기', onclick: rouletteOpenAction })
+      ]),
+      (state.roulette_history && state.roulette_history.length) ? rouletteHistoryCard(state.roulette_history) : null,
+      h('div', { class: 'card' }, [
         h('button', { class: 'btn btn-yellow btn-huge', id: 'restartBtn', text: '새 게임 (같은 멤버로 로비로)', onclick: function () { act('host:restart'); } }),
         h('p', { class: 'muted center', text: '점수만 초기화하고 같은 참가자로 다시 시작해요.' })
       ])
     ];
+  }
+
+  // ---------- 경품 룰렛 (럭키드로우) ----------
+  var ROULETTE_COLORS = ['#ff6b6b', '#ffd43b', '#4ade80', '#3b82f6', '#f472b6', '#a78bfa', '#fb923c', '#2dd4bf'];
+  var ROULETTE_DARK_TEXT = { '#ffd43b': true, '#4ade80': true, '#2dd4bf': true };
+
+  function rouletteOpenAction() { act('host:roulette_open'); }
+
+  function hostRouletteView() {
+    var r = state.roulette;
+    var hist = state.roulette_history || [];
+    if (r.status === 'open') return hostRouletteSetup(r, hist);
+    if (r.status === 'spinning') return hostRouletteSpinning(r);
+    return hostRouletteResult(r, hist);
+  }
+
+  function hostRouletteSetup(r, hist) {
+    if (rPrizeDraft === null) rPrizeDraft = r.prize || '';
+    if (rExcludeDraft === null) rExcludeDraft = r.exclude_winners !== false;
+    var parts = r.participants || [];
+    var wonCount = parts.filter(function (p) { return p.won; }).length;
+    var exclude = rExcludeDraft !== false;
+    var eligibleCount = exclude ? parts.length - wonCount : parts.length;
+    var noPlayers = parts.length === 0;
+    var noneLeft = parts.length > 0 && eligibleCount === 0;
+    return [
+      h('div', { class: 'center' }, [
+        h('div', { class: 'logo-emoji', text: '🎁' }),
+        h('h1', { class: 'title-big', text: '경품 룰렛 추첨' }),
+        h('p', { class: 'muted-light', text: '럭키드로우 · 게임 진행과 상관없이 언제든 열 수 있어요' })
+      ]),
+      h('div', { class: 'card' }, [
+        h('h2', { text: '경품 이름 적기 (선택)' }),
+        h('input', {
+          type: 'text', id: 'roulettePrize', maxlength: '40',
+          placeholder: '예: 스타벅스 기프티콘 (비우면 ‘행운의 주인공’)', value: rPrizeDraft || '',
+          autocomplete: 'off', enterkeyhint: 'go',
+          oninput: function (e) { rPrizeDraft = e.target.value; },
+          onkeydown: function (e) { if (e.key === 'Enter') { e.preventDefault(); spinRoulette(); } }
+        }),
+        h('div', { class: 'setting-row', style: { 'margin-top': '10px' } }, [
+          h('label', { class: 'chk' }, [
+            h('input', { type: 'checkbox', id: 'rouletteExclude', checked: exclude, onchange: function (e) { rExcludeDraft = e.target.checked; render(); } }),
+            '이미 뽑힌 사람 제외'
+          ])
+        ]),
+        h('p', { class: 'muted', id: 'roulettePoolInfo', text: '참가자 ' + parts.length + '명 · 뽑을 후보 ' + eligibleCount + '명' + (wonCount ? ' (이미 당첨 ' + wonCount + '명)' : '') }),
+        parts.length ? h('div', { class: 'pill-list', id: 'rouletteCandidates', style: { 'margin-top': '8px' } }, parts.map(function (p) {
+          return h('span', { class: 'pill' + (p.won ? ' won' : '') + (p.connected ? '' : ' off'), text: p.nickname + (p.won ? ' 🎁' : '') });
+        })) : null
+      ]),
+      noneLeft ? h('p', { class: 'warn-box', text: '모두 이미 상품을 받았어요! ‘이미 뽑힌 사람 제외’를 끄면 다시 뽑을 수 있어요.' }) : null,
+      noPlayers ? h('p', { class: 'warn-box', text: '참가자가 아직 없어요. 한 명 이상 입장하면 뽑을 수 있어요.' }) : null,
+      h('button', { class: 'btn btn-pink btn-huge', id: 'rouletteSpinBtn', disabled: noPlayers || noneLeft, onclick: spinRoulette, text: '돌리기! 🎰' }),
+      hist.length ? rouletteHistoryCard(hist) : null,
+      h('button', { class: 'btn btn-ghost', id: 'rouletteCloseBtn', text: '↩ 게임으로 돌아가기', onclick: function () { act('host:roulette_close'); } })
+    ];
+  }
+
+  function spinRoulette() {
+    if (!state || !state.roulette) return;
+    act('host:roulette_spin', { prize: (rPrizeDraft || '').trim(), exclude_winners: rExcludeDraft !== false });
+  }
+
+  function hostRouletteSpinning(r) {
+    return [
+      h('div', { class: 'center' }, [
+        h('div', { class: 'logo-emoji', text: '🎁' }),
+        h('h1', { class: 'title-big', text: '경품 룰렛' })
+      ]),
+      h('div', { class: 'card center roulette-card' }, [
+        h('div', { class: 'row wrap', style: { 'justify-content': 'center' } }, [
+          h('span', { class: 'chip chip-yellow', text: '🎁 ' + r.prize }),
+          h('span', { class: 'chip chip-dark', text: '후보 ' + ((r.pool || []).length) + '명' })
+        ]),
+        h('div', { class: 'roulette-wrap' }, h('canvas', { id: 'rouletteCanvas', class: 'roulette-canvas' })),
+        h('div', { class: 'roulette-wait', id: 'rouletteWaiting', text: '두근두근 추첨 중...' }),
+        h('p', { class: 'muted', text: '룰렛이 빙글빙글 돌고 있어요! 곧 당첨자가 나와요 🎉' })
+      ])
+    ];
+  }
+
+  function hostRouletteResult(r, hist) {
+    var w = r.winner || {};
+    return [
+      h('div', { class: 'center' }, [
+        h('div', { class: 'logo-emoji', text: '🎉' }),
+        h('h1', { class: 'title-big', text: '당첨 발표!' })
+      ]),
+      h('div', { class: 'card center roulette-result' }, [
+        h('div', { class: 'roulette-wrap' }, h('canvas', { id: 'rouletteCanvas', class: 'roulette-canvas' })),
+        h('div', { class: 'roulette-winner-name', id: 'rouletteWinner', text: '🎉 ' + w.nickname + '님 당첨!' }),
+        h('p', { class: 'roulette-prize', id: 'roulettePrizeName', text: '🎁 ' + w.prize }),
+        h('p', { class: 'hint', text: '축하해요! 👏' })
+      ]),
+      h('div', { class: 'card', style: { display: 'flex', 'flex-direction': 'column', gap: '10px' } }, [
+        h('button', { class: 'btn btn-pink btn-huge', id: 'rouletteAgainBtn', text: '🎰 한 번 더 돌리기',
+          onclick: function () { act('host:roulette_spin', { prize: r.prize, exclude_winners: r.exclude_winners }); } }),
+        h('div', { class: 'row' }, [
+          h('button', { class: 'btn btn-ghost', id: 'rouletteSetupBtn', text: '⚙️ 경품 바꾸기',
+            onclick: function () { rPrizeDraft = null; rExcludeDraft = null; act('host:roulette_open'); } }),
+          h('button', { class: 'btn btn-ghost', id: 'rouletteCloseBtn', text: '↩ 게임으로 돌아가기',
+            onclick: function () { act('host:roulette_close'); } })
+        ])
+      ]),
+      rouletteHistoryCard(hist)
+    ];
+  }
+
+  function rouletteHistoryCard(hist) {
+    return h('div', { class: 'card' }, [
+      h('h2', { text: '🏅 당첨 이력 (' + hist.length + '명)' }),
+      h('div', { class: 'roulette-history', id: 'rouletteHistory' }, hist.slice().reverse().map(function (x) {
+        return h('div', { class: 'roulette-history-row' }, [
+          h('span', { class: 'rk', text: String(x.order) }),
+          h('span', { class: 'nm', text: x.nickname }),
+          h('span', { class: 'prize', text: '🎁 ' + x.prize })
+        ]);
+      }))
+    ]);
+  }
+
+  function cancelRouletteAnim() {
+    if (rouletteAnim != null) {
+      try { cancelAnimationFrame(rouletteAnim); } catch (e) {}
+      rouletteAnim = null;
+    }
+  }
+
+  function rouletteFinalAngle(seg, idx, turns) {
+    return Math.PI * 2 * turns - (idx + 0.5) * seg;
+  }
+
+  function drawRoulette(canvas, names, angle, highlightIdx) {
+    if (!canvas || !canvas.getContext) return;
+    var rect = canvas.getBoundingClientRect();
+    var size = Math.max(160, Math.round(rect.width || 300));
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (canvas.width !== Math.round(size * dpr)) {
+      canvas.width = Math.round(size * dpr);
+      canvas.height = Math.round(size * dpr);
+    }
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    var cx = size / 2, cy = size / 2, R = size / 2 - 10;
+    var n = names.length;
+    if (!n) return;
+    var seg = Math.PI * 2 / n;
+    var start0 = -Math.PI / 2 + angle;
+    for (var i = 0; i < n; i++) {
+      var a0 = start0 + i * seg, a1 = a0 + seg;
+      var color = ROULETTE_COLORS[i % ROULETTE_COLORS.length];
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, R, a0, a1);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a0) * R, cy + Math.sin(a0) * R); ctx.stroke();
+      if (highlightIdx === i) {
+        ctx.save();
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.restore();
+      }
+      var fs = n <= 10 ? 18 : (n <= 18 ? 15 : (n <= 30 ? 12 : 10));
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a0 + seg / 2);
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 ' + fs + 'px -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif';
+      ctx.fillStyle = ROULETTE_DARK_TEXT[color] ? '#2b1a00' : '#ffffff';
+      ctx.fillText(names[i], R - 16, 0, Math.max(24, R * 0.68));
+      ctx.restore();
+    }
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = '#ffd43b';
+    ctx.beginPath(); ctx.arc(cx, cy, R + 2, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, Math.max(20, R * 0.14), 0, Math.PI * 2);
+    ctx.fillStyle = '#1e1b4b'; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = '#ffd43b'; ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 ' + Math.round(Math.max(16, R * 0.13)) + 'px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🎁', cx, cy + 1);
+    ctx.beginPath();
+    ctx.moveTo(cx - 13, 2); ctx.lineTo(cx + 13, 2); ctx.lineTo(cx, 30); ctx.closePath();
+    ctx.fillStyle = '#ef4444'; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+  }
+
+  function afterRouletteRender() {
+    var r = state && state.roulette;
+    if (!r) return;
+    var canvas = document.getElementById('rouletteCanvas');
+    if (!canvas) return;
+    var names = r.pool || [];
+    if (!names.length) return;
+    var idx = (typeof r.target_index === 'number') ? r.target_index : -1;
+    var seg = Math.PI * 2 / names.length;
+    var finalAngle = idx >= 0 ? rouletteFinalAngle(seg, idx, 7) : Math.PI * 2 * 3;
+    if (r.status === 'spinning') {
+      var startAt = r.started_at || (Date.now() + offset);
+      var duration = Math.max(1, (r.deadline || (startAt + (r.duration_ms || 3800))) - startAt);
+      function frame() {
+        if (!state || !state.roulette || state.roulette.status !== 'spinning') { rouletteAnim = null; return; }
+        var c = document.getElementById('rouletteCanvas');
+        if (!c) { rouletteAnim = null; return; }
+        var now = Date.now() + offset;
+        var p = Math.max(0, Math.min(1, (now - startAt) / duration));
+        var ease = 1 - Math.pow(1 - p, 3);
+        if (p < 1) {
+          drawRoulette(c, names, finalAngle * ease, -1);
+          rouletteAnim = requestAnimationFrame(frame);
+        } else {
+          drawRoulette(c, names, finalAngle, idx);
+          rouletteAnim = null;
+        }
+      }
+      cancelRouletteAnim();
+      rouletteAnim = requestAnimationFrame(frame);
+    } else if (r.status === 'result') {
+      drawRoulette(canvas, names, finalAngle, idx);
+    }
   }
 
   // ------------------------------------------------------------ 타이머 갱신 (50ms)

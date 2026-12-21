@@ -422,6 +422,75 @@ def main():
             host_txt = host.inner_text("#app")
             check("최종 순위" in host_txt and "합산" in host_txt, "최종 순위표(두 종목 합산) 표시")
 
+            # ---------- 6) 경품 룰렛 (럭키드로우) ----------
+            host.set_viewport_size({"width": 390, "height": 844})
+            time.sleep(0.2)
+            host.click("#rouletteOpenBtn")
+            host.wait_for_selector("#rouletteSpinBtn", timeout=8000)
+            time.sleep(0.3)
+            shot(host, "30_host_roulette_setup.png")
+            shot(p1, "31_player_roulette_preparing.png")
+            check(host.is_checked("#rouletteExclude"), "룰렛 '이미 뽑힌 사람 제외' 기본 켜짐")
+            check("참가자 4명" in host.inner_text("#roulettePoolInfo"), "룰렛 후보 4명 표시",
+                  host.inner_text("#roulettePoolInfo"))
+            host.fill("#roulettePrize", "스타벅스 기프티콘")
+            time.sleep(0.2)
+            shot(host, "32_host_roulette_setup_filled.png")
+            host.click("#rouletteSpinBtn")
+            host.wait_for_selector("#rouletteWaiting", timeout=8000)
+            time.sleep(1.0)
+            shot(host, "33_host_roulette_spinning.png")
+            p1.wait_for_selector("#rouletteSpinning", timeout=8000)
+            time.sleep(0.3)
+            shot(p1, "34_player_roulette_spinning.png")
+            wait_txt = p1.inner_text("#rouletteWaiting")
+            check("두근두근 추첨 중..." in wait_txt, "참가자 폰에 '두근두근 추첨 중...' 표시", wait_txt)
+            host.wait_for_selector("#rouletteWinner", timeout=8000)
+            time.sleep(0.4)
+            shot(host, "35_host_roulette_result.png")
+            win_msg = host.inner_text("#rouletteWinner")
+            check("님 당첨!" in win_msg, "호스트 룰렛 당첨자 표시", win_msg)
+            hist_txt = host.inner_text("#rouletteHistory")
+            check("스타벅스 기프티콘" in hist_txt, "호스트 당첨 이력에 경품명 표시", hist_txt.replace("\n", " ")[:80])
+            winner_idx = None
+            for i, pl in enumerate(players):
+                pg = pl["page"]
+                pg.wait_for_selector("#rouletteWin, #rouletteLose", timeout=8000)
+                if pg.query_selector("#rouletteWin"):
+                    winner_idx = i
+            check(winner_idx is not None, "참가자 중 한 명이 당첨 축하 화면")
+            for i, pl in enumerate(players):
+                pg = pl["page"]
+                if i == winner_idx:
+                    t = pg.inner_text("#rouletteWinTitle")
+                    check("🎉 축하해요! 당첨!" in t, "당첨자 폰: '🎉 축하해요! 당첨!'", t)
+                    check("스타벅스 기프티콘" in pg.inner_text("#roulettePrizeName"), "당첨자 폰에 경품명 표시")
+                    shot(pg, "36_player_roulette_winner.png")
+                else:
+                    t = pg.inner_text("#rouletteWinnerMsg")
+                    check(t.endswith("님 당첨! 👏"), "비당첨자 폰: 'OOO님 당첨! 👏'", t)
+                    check("스타벅스 기프티콘" in pg.inner_text("#roulettePrizeName"), "비당첨자 폰에도 경품명 표시")
+                    if i == (winner_idx + 1) % len(players):
+                        shot(pg, "37_player_roulette_other.png")
+            # 한 번 더 돌리기 → 이미 뽑힌 사람 제외하고 두 번째 당첨
+            host.click("#rouletteAgainBtn")
+            host.wait_for_selector("#rouletteWaiting", timeout=8000)
+            host.wait_for_selector("#rouletteWinner", timeout=8000)
+            time.sleep(0.4)
+            hist_txt2 = host.inner_text("#rouletteHistory")
+            check(hist_txt2.count("스타벅스 기프티콘") == 2, "한 번 더 돌리기: 이력 2건 쌓임",
+                  hist_txt2.replace("\n", " ")[:100])
+            check("당첨 이력 (2명)" in host.inner_text("#app"), "호스트 이력 제목 2명")
+            shot(host, "38_host_roulette_result2.png")
+            # 게임으로 돌아가기 → 최종 결과 화면 복귀
+            host.click("#rouletteCloseBtn")
+            host.wait_for_selector("#restartBtn", timeout=8000)
+            check("최종 순위" in host.inner_text("#app"), "게임으로 돌아가기 → 최종 결과 화면 복귀")
+            check("당첨 이력" in host.inner_text("#app"), "최종 화면에도 당첨 이력 카드 표시")
+            for pl in players:
+                pl["page"].wait_for_selector("#myFinalRank", timeout=8000)
+            shot(host, "39_host_final_with_history.png")
+
             browser.close()
     finally:
         if proc is not None:

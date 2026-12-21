@@ -200,6 +200,12 @@ def _handle_host_message(room: Room, client: Client, msg: dict):
         ok, err = room.host_end(rno)
     elif t == "host:restart":
         ok, err = room.host_restart()
+    elif t == "host:roulette_open":
+        ok, err = room.roulette_open()
+    elif t == "host:roulette_spin":
+        ok, err = room.roulette_spin(msg.get("prize"), msg.get("exclude_winners", True))
+    elif t == "host:roulette_close":
+        ok, err = room.roulette_close()
     else:
         return [_notice_raw(client, "알 수 없는 요청이에요.")]
     if not ok:

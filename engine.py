@@ -39,6 +39,12 @@ DEFAULT_A_COUNT = 10
 TOP_N = 5
 GAME_TITLES = {"A": "초성 퀴즈", "B": "흔들기 대결"}
 
+# 경품 룰렛 (럭키드로우): 게임 진행과 독립된 오버레이.
+# 서버가 후보 중 당첨자 1명을 뽑은 뒤 ROULETTE_SPIN_MS 동안 연출하고 tick 에서 공개한다.
+ROULETTE_SPIN_MS = 3800
+ROULETTE_PRIZE_MAX_LEN = 40
+ROULETTE_DEFAULT_PRIZE = "행운의 주인공"
+
 # 초성 퀴즈 데이터 검증용 초성 표
 _CHOSUNG = list("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ")
 
@@ -143,6 +149,18 @@ def clean_nickname(raw):
     if len(s) > NICK_MAX_LEN:
         return None, "닉네임은 %d자까지 쓸 수 있어요." % NICK_MAX_LEN
     return s, None
+
+
+def clean_prize_name(raw) -> str:
+    """경품명 정리. 비어 있거나 문자열이 아니면 기본값 '행운의 주인공'."""
+    if not isinstance(raw, str):
+        return ROULETTE_DEFAULT_PRIZE
+    s = unicodedata.normalize("NFKC", raw)
+    s = "".join(ch for ch in s if unicodedata.category(ch)[0] != "C")
+    s = " ".join(s.split())
+    if not s:
+        return ROULETTE_DEFAULT_PRIZE
+    return s[:ROULETTE_PRIZE_MAX_LEN]
 
 
 def generate_code(rng=None) -> str:
@@ -380,6 +398,8 @@ class Room:
         self.round_answers = {}      # pid -> {'text','elapsed_ms','valid','reason'}
         self.round_jumps = {}        # pid -> {'state':'none|jumping|finished|failed', ...}
         self.round_summary = None
+        self.roulette = None         # 경품 룰렛 상태 (None 이면 오버레이 닫힘). phase 와 독립적
+        self.roulette_history = []   # [{'order','player_id','nickname','prize','at'}] 누적 당첨 이력
 
     # ------------------------------------------------------------ 기본 속성
 
@@ -689,6 +709,95 @@ class Room:
         self._update_ranks()
         return True, None
 
+    # ------------------------------------------------------------ 경품 룰렛 (럭키드로우)
+
+    def _new_roulette_state(self, status="open", prize="", exclude_winners=True):
+        return {"status": status, "prize": prize, "exclude_winners": bool(exclude_winners),
+                "pool": [], "pool_ids": [], "winner_id": None, "winner_nickname": None,
+                "started_mono": None, "deadline_mono": None,
+                "duration_ms": ROULETTE_SPIN_MS,
+                "order": len(self.roulette_history) + 1,
+                "winner": None, "result_at": None}
+
+    def _roulette_players(self):
+        """룰렛 후보 = 방에 입장해 있는 참가자 전원 (입장 순)."""
+        return sorted(self.players.values(), key=lambda x: x.join_seq)
+
+    def _roulette_won_ids(self):
+        return {h.get("player_id") for h in self.roulette_history}
+
+    def roulette_open(self):
+        """호스트가 경품 룰렛을 연다 (로비·진행 중·최종 결과 어디서든)."""
+        self._touch()
+        if self.roulette is None:
+            self.roulette = self._new_roulette_state()
+        elif self.roulette["status"] != "spinning":
+            # 결과 화면에서 '경품 바꾸기'로 돌아오면 직전 경품명·제외 설정을 유지한 채 준비 화면으로
+            self.roulette = self._new_roulette_state(
+                prize=self.roulette.get("prize") or "",
+                exclude_winners=self.roulette.get("exclude_winners", True))
+        return True, None
+
+    def roulette_spin(self, prize=None, exclude_winners=True):
+        """경품 추첨 시작. 후보 중 1명을 서버가 뽑고 3.8초 연출 뒤 공개한다."""
+        if self.roulette is None:
+            self.roulette = self._new_roulette_state()
+        if self.roulette["status"] == "spinning":
+            return False, "룰렛이 아직 돌고 있어요!"
+        exclude = exclude_winners if isinstance(exclude_winners, bool) else True
+        prize_name = clean_prize_name(prize)
+        players = self._roulette_players()
+        if not players:
+            return False, "참가자가 아직 없어요. 한 명 이상 입장하면 뽑을 수 있어요."
+        won_ids = self._roulette_won_ids()
+        pool = [p for p in players if not (exclude and p.id in won_ids)]
+        if not pool:
+            return False, "모두 이미 상품을 받았어요! 뽑을 수 있는 참가자가 없어요."
+        winner = self.rng.choice(pool)
+        now = time.monotonic()
+        self.roulette = {
+            "status": "spinning",
+            "prize": prize_name,
+            "exclude_winners": exclude,
+            "pool": [p.nickname for p in pool],
+            "pool_ids": [p.id for p in pool],
+            "winner_id": winner.id,
+            "winner_nickname": winner.nickname,
+            "started_mono": now,
+            "deadline_mono": now + ROULETTE_SPIN_MS / 1000.0,
+            "duration_ms": ROULETTE_SPIN_MS,
+            "order": len(self.roulette_history) + 1,
+            "winner": None,
+            "result_at": None,
+        }
+        self._touch()
+        return True, None
+
+    def _finish_roulette(self):
+        """tick 에서 호출: 연출이 끝나면 당첨자를 공개하고 이력에 쌓는다."""
+        r = self.roulette
+        if not r or r.get("status") != "spinning":
+            return False
+        r["status"] = "result"
+        r["winner"] = {"nickname": r["winner_nickname"], "prize": r["prize"], "order": r["order"]}
+        r["result_at"] = now_ms()
+        self.roulette_history.append({
+            "order": r["order"], "player_id": r["winner_id"], "nickname": r["winner_nickname"],
+            "prize": r["prize"], "at": r["result_at"],
+        })
+        self._touch()
+        return True
+
+    def roulette_close(self):
+        """게임으로 돌아가기: 룰렛 오버레이를 닫는다 (도는 중에는 닫지 않는다)."""
+        if self.roulette is None:
+            return True, None
+        if self.roulette["status"] == "spinning":
+            return False, "룰렛이 아직 돌고 있어요! 끝나면 게임으로 돌아갈 수 있어요."
+        self.roulette = None
+        self._touch()
+        return True, None
+
     # ------------------------------------------------------------ 종목 A: 단어 제출
 
     def submit_answer(self, player: Player, payload: dict):
@@ -927,15 +1036,19 @@ class Room:
         return True
 
     def tick(self, now_mono=None):
-        """타이머 스레드가 주기적으로 호출. 라운드가 끝났어야 하면 공개로 넘기고 outbox 반환."""
+        """타이머 스레드가 주기적으로 호출. 라운드/룰렛 연출이 끝났으면 결과를 공개하고 outbox 반환."""
         now_mono = time.monotonic() if now_mono is None else now_mono
         with self.lock:
-            if self.phase != "question":
-                return None
-            if now_mono >= self.round_deadline_mono or self.all_connected_done():
-                self.resolve_round()
-                return self.build_outbox("all")
-            return None
+            outbox = None
+            r = self.roulette
+            if r and r.get("status") == "spinning" and now_mono >= r["deadline_mono"]:
+                self._finish_roulette()
+                outbox = self.build_outbox("all")
+            if self.phase == "question":
+                if now_mono >= self.round_deadline_mono or self.all_connected_done():
+                    self.resolve_round()
+                    outbox = self.build_outbox("all")
+            return outbox
 
     # ------------------------------------------------------------ 스냅샷
 
@@ -985,6 +1098,63 @@ class Room:
         return {"ranking": ranking, "podium": ranking[:3], "games_played": list(self.config["games"]),
                 "total_players": len(ranking)}
 
+    def _roulette_history_view(self):
+        return [{"order": h["order"], "nickname": h["nickname"], "prize": h["prize"], "at": h["at"]}
+                for h in self.roulette_history]
+
+    def _roulette_timing(self, r):
+        offset = self._epoch_offset()
+        return {"started_at": int(r["started_mono"] * 1000) + offset,
+                "deadline": int(r["deadline_mono"] * 1000) + offset,
+                "duration_ms": int(r.get("duration_ms") or ROULETTE_SPIN_MS)}
+
+    def _roulette_host_view(self):
+        """호스트용 룰렛 스냅샷. 도는 동안에는 target(멈출 자리)을 함께 줘 연출에 쓴다."""
+        r = self.roulette
+        if not r:
+            return None
+        players = self._roulette_players()
+        won_ids = self._roulette_won_ids()
+        exclude = bool(r.get("exclude_winners", True))
+        participants = [{"nickname": p.nickname, "connected": p.connected, "won": p.id in won_ids}
+                        for p in players]
+        eligible = [p.nickname for p in players if not (exclude and p.id in won_ids)]
+        out = {"status": r["status"], "prize": r.get("prize") or "",
+               "exclude_winners": exclude,
+               "duration_ms": int(r.get("duration_ms") or ROULETTE_SPIN_MS),
+               "participants": participants, "eligible": eligible,
+               "excluded_count": len(players) - len(eligible)}
+        if r["status"] == "spinning":
+            out.update(self._roulette_timing(r))
+            out["pool"] = list(r["pool"])
+            out["target"] = r["winner_nickname"]
+            out["target_index"] = r["pool"].index(r["winner_nickname"])
+        elif r["status"] == "result":
+            out.update(self._roulette_timing(r))
+            out["pool"] = list(r["pool"])
+            out["winner"] = dict(r["winner"])
+            out["target_index"] = r["pool"].index(r["winner"]["nickname"])
+            out["order"] = r["order"]
+        return out
+
+    def _roulette_player_view(self, p: Player):
+        """참가자용 룰렛 스냅샷. 도는 동안에는 당첨자를 절대 싣지 않는다."""
+        r = self.roulette
+        if not r:
+            return None
+        prize = r.get("prize") or ""
+        if not prize and r["status"] != "open":
+            prize = ROULETTE_DEFAULT_PRIZE
+        out = {"status": r["status"], "prize": prize,
+               "duration_ms": int(r.get("duration_ms") or ROULETTE_SPIN_MS)}
+        if r["status"] == "spinning":
+            out.update(self._roulette_timing(r))
+            out["pool_count"] = len(r["pool"])
+        elif r["status"] == "result":
+            out["winner"] = {"nickname": r["winner"]["nickname"], "prize": r["winner"]["prize"]}
+            out["is_winner"] = (p.id == r["winner_id"])
+        return out
+
     def _common(self):
         return {
             "t": "state",
@@ -1006,6 +1176,8 @@ class Room:
         v["config"] = {"games": list(self.config["games"]), "counts": dict(self.config["counts"])}
         v["pool"] = {"A": len(self._questions["questions"]), "B": 1}
         v["jump"] = self._jump_public()
+        v["roulette"] = self._roulette_host_view()
+        v["roulette_history"] = self._roulette_history_view()
         if self.phase == "lobby":
             v["players"] = [{"nickname": p.nickname, "connected": p.connected}
                             for p in sorted(self.players.values(), key=lambda x: x.join_seq)]
@@ -1063,6 +1235,8 @@ class Room:
             my["result"] = res
             my["gain"] = int(res.get("gain", 0) or 0)
         v["my"] = my
+        if self.roulette is not None:
+            v["roulette"] = self._roulette_player_view(p)
         if self.phase == "lobby":
             v["intro_text"] = "호스트가 시작하면 화면에 문제가 떠요!"
             return v

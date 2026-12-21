@@ -18,6 +18,7 @@
   var submitPending = false;
   var toastMsg = '', toastTimer = null;
   var lastRoundKey = '';
+  var lastRouletteKey = '';
   var jumpSession = null;
   var sensorError = '';
 
@@ -111,6 +112,11 @@
   }
 
   function onStateChange(m) {
+    var rKey = m.roulette ? (m.roulette.status + ':' + (m.roulette.started_at || '') + ':' + ((m.roulette.winner && m.roulette.winner.nickname) || '')) : '';
+    if (rKey !== lastRouletteKey) {
+      lastRouletteKey = rKey;
+      try { window.scrollTo(0, 0); } catch (e) {}
+    }
     var key = m.phase + ':' + (m.round_no || 0) + ':' + (m.game || '');
     if (key !== lastRoundKey) {
       lastRoundKey = key;
@@ -384,6 +390,13 @@
       return;
     }
     var s = state;
+    if (s.roulette) {
+      var rv = rouletteView();
+      for (var rx = 0; rx < rv.length; rx++) if (rv[rx]) PQ.append(app, rv[rx]);
+      PQ.append(app, connBanner());
+      PQ.append(app, toastEl());
+      return;
+    }
     if (s.phase === 'lobby') {
       PQ.append(app, lobbyHeader());
       PQ.append(app, lobbyView());
@@ -788,6 +801,53 @@
         h('h2', { text: '🏆 순위 TOP ' + Math.min(5, my.total_players) }),
         lbList(r.top, 'B', my.nickname),
         h('p', { class: 'muted center', style: { 'margin-top': '8px' }, text: '내 순위 ' + my.rank + '위 / ' + my.total_players + '명' + delta + ' · 합산 점수 ' + fmt(my.score) + '점' })
+      ])
+    ];
+  }
+
+  // ---------- 경품 룰렛 (럭키드로우) ----------
+  function rouletteView() {
+    var r = state.roulette;
+    if (r.status === 'open') {
+      return [
+        h('div', { class: 'center' }, [h('div', { class: 'logo-emoji', text: '🎁' }), h('h1', { class: 'title-big', text: '경품 룰렛' })]),
+        h('div', { class: 'card center', id: 'roulettePreparing' }, [
+          h('div', { class: 'roulette-spinner', text: '🎡' }),
+          h('p', { class: 'hint', text: '호스트가 경품 추첨을 준비하고 있어요!' }),
+          h('p', { class: 'muted', text: '잠시만 기다려 주세요. 곧 룰렛이 돌기 시작해요.' })
+        ])
+      ];
+    }
+    if (r.status === 'spinning') {
+      return [
+        h('div', { class: 'card center roulette-live', id: 'rouletteSpinning' }, [
+          h('div', { class: 'logo-emoji', text: '🎁' }),
+          h('h2', { class: 'title-big', text: '경품 룰렛' }),
+          h('p', { class: 'roulette-prize', id: 'roulettePrizeName', text: '🎁 ' + r.prize }),
+          h('div', { class: 'roulette-spinner', text: '🎡' }),
+          h('div', { class: 'roulette-wait', id: 'rouletteWaiting', text: '두근두근 추첨 중...' }),
+          h('p', { class: 'muted-light', text: '누가 당첨될까요? 👀' })
+        ])
+      ];
+    }
+    var w = r.winner || {};
+    if (r.is_winner) {
+      return [
+        h('div', { class: 'card center roulette-win', id: 'rouletteWin' }, [
+          h('div', { class: 'roulette-confetti', text: '🎉🎊🎉' }),
+          h('h2', { class: 'title-big roulette-win-title', id: 'rouletteWinTitle', text: '🎉 축하해요! 당첨!' }),
+          h('div', { class: 'roulette-winner-name', id: 'rouletteWinnerName', text: w.nickname + '님' }),
+          h('p', { class: 'roulette-prize', id: 'roulettePrizeName', text: '🎁 ' + w.prize }),
+          h('p', { class: 'muted', text: '축하해요! 호스트 화면을 보고 상품을 받아 가세요 😊' })
+        ])
+      ];
+    }
+    return [
+      h('div', { class: 'card center roulette-lose', id: 'rouletteLose' }, [
+        h('div', { class: 'logo-emoji', text: '🎁' }),
+        h('h2', { class: 'title-big', id: 'rouletteWinnerMsg', text: w.nickname + '님 당첨! 👏' }),
+        h('p', { class: 'roulette-prize', id: 'roulettePrizeName', text: '🎁 ' + w.prize }),
+        h('p', { class: 'muted', text: '다음 차례를 기다려요! 호스트가 룰렛을 닫으면 게임으로 돌아가요.' })
       ])
     ];
   }

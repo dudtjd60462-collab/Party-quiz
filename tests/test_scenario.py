@@ -494,11 +494,130 @@ def main():
         check(sum(1 for f in finals if f["final"]["podium"][0]["nickname"] == winner_row["nickname"]) == 10, "모든 참가자 화면 우승자 동일")
         print("    최종 순위:", [(r["rank"], r["nickname"], r["score"], r["scores"]) for r in hf["ranking"][:5]])
 
-        print("== 11. 새 게임(로비로) 초기화 ==")
+        print("== 12. 경품 룰렛: 최종 결과에서 열기 → 3.8초 연출 → 당첨 동기화 → 중복 제외·경품명 ==")
+        host.send({"type": "host:roulette_open"})
+        hr = host.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "open", timeout=3)
+        check(hr["roulette"]["exclude_winners"] is True, "룰렛 기본 옵션: 이미 뽑힌 사람 제외 켜짐")
+        check([p["nickname"] for p in hr["roulette"]["participants"]] == [p["nick"] for p in players],
+              "룰렛 후보 = 방 참가자 10명")
+        check(hr["roulette_history"] == [], "처음에는 룰렛 이력 없음")
+        opens = [p["conn"].wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "open", timeout=3)
+                 for p in players]
+        check(opens[0]["phase"] == "final" and opens[0]["roulette"]["status"] == "open",
+              "참가자 화면에도 룰렛 준비 상태 동기화(게임 단계는 final 유지)")
+
+        t_spin = time.time()
+        host.send({"type": "host:roulette_spin", "prize": "스타벅스 기프티콘", "exclude_winners": True})
+        hs = host.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "spinning", timeout=3)
+        rr = hs["roulette"]
+        check(rr["prize"] == "스타벅스 기프티콘", "경품명 반영", rr["prize"])
+        check(rr["deadline"] - rr["started_at"] == engine.ROULETTE_SPIN_MS
+              and 3000 <= rr["deadline"] - rr["started_at"] <= 4000,
+              "룰렛 연출 3~4초", rr["deadline"] - rr["started_at"])
+        check(rr["pool"][rr["target_index"]] == rr["target"] and rr["target"] in [p["nick"] for p in players],
+              "호스트 화면에 룰렛이 멈출 자리 전달", rr["target"])
+        spins = [p["conn"].wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "spinning", timeout=3)
+                 for p in players]
+        check(all(s["roulette"]["prize"] == "스타벅스 기프티콘" for s in spins), "10명 모두 룰렛 도는 중 상태 수신")
+        check(all("winner" not in s["roulette"] and "target" not in s["roulette"] and "is_winner" not in s["roulette"]
+                  for s in spins), "도는 동안 참가자에게 당첨자 비노출")
+        check(all(s["roulette"]["deadline"] - s["roulette"]["started_at"] == engine.ROULETTE_SPIN_MS for s in spins),
+              "참가자도 연출 시각 동기화")
+        hres = host.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "result", timeout=6)
+        dt_spin = time.time() - t_spin
+        check(3.5 <= dt_spin <= 5.5, "약 3.8초 뒤 당첨 공개", "%.2fs" % dt_spin)
+        w1 = hres["roulette"]["winner"]["nickname"]
+        check(w1 in [p["nick"] for p in players] and hres["roulette"]["winner"]["prize"] == "스타벅스 기프티콘",
+              "호스트 결과: 당첨자·경품명", (w1, hres["roulette"]["winner"]["prize"]))
+        check(len(hres["roulette_history"]) == 1 and hres["roulette_history"][0]["nickname"] == w1
+              and hres["roulette_history"][0]["prize"] == "스타벅스 기프티콘" and hres["roulette_history"][0]["order"] == 1,
+              "당첨 이력 1건 쌓임", hres["roulette_history"])
+        res_states = [p["conn"].wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "result", timeout=4)
+                      for p in players]
+        check(all(s["roulette"]["winner"]["nickname"] == w1 for s in res_states), "10명 모두 같은 당첨자 수신")
+        win_idx = [i for i, s in enumerate(res_states) if s["roulette"].get("is_winner")]
+        check(len(win_idx) == 1 and players[win_idx[0]]["nick"] == w1,
+              "당첨자 1명만 is_winner(참가자 폰 축하 화면)", players[win_idx[0]]["nick"] if win_idx else None)
+        check(hres["phase"] == "final", "룰렛 중에도 게임 단계는 final 유지")
+
+        host.send({"type": "host:roulette_spin", "prize": "스타벅스 기프티콘", "exclude_winners": True})
+        hs2 = host.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "spinning", timeout=3)
+        check(w1 not in hs2["roulette"]["pool"] and len(hs2["roulette"]["pool"]) == 9,
+              "이미 뽑힌 사람은 후보에서 제외", len(hs2["roulette"]["pool"]))
+        hres2 = host.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "result", timeout=6)
+        w2 = hres2["roulette"]["winner"]["nickname"]
+        check(w2 != w1, "한 번 더 돌리기: 두 번째 당첨자는 첫 번째와 다름", (w1, w2))
+        check(len(hres2["roulette_history"]) == 2 and hres2["roulette_history"][1]["prize"] == "스타벅스 기프티콘",
+              "이력 2건째에 같은 경품명 기록")
+        [p["conn"].wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "result", timeout=4)
+         for p in players]
+
+        host.send({"type": "host:roulette_spin", "prize": "", "exclude_winners": True})
+        hs3 = host.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "spinning", timeout=3)
+        check(hs3["roulette"]["prize"] == "행운의 주인공", "빈칸 경품명 → '행운의 주인공'", hs3["roulette"]["prize"])
+        hres3 = host.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "result", timeout=6)
+        w3 = hres3["roulette"]["winner"]["nickname"]
+        check(len({w1, w2, w3}) == 3, "세 번째 당첨자도 중복 없음", (w1, w2, w3))
+        check(hres3["roulette_history"][2]["prize"] == "행운의 주인공" and hres3["roulette_history"][2]["order"] == 3,
+              "이력에 기본 경품명·순번 기록")
+        [p["conn"].wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "result", timeout=4)
+         for p in players]
+
+        host.send({"type": "host:roulette_close"})
+        hc = host.wait(lambda x: x.get("t") == "state" and x.get("roulette") is None, timeout=3)
+        check(hc["phase"] == "final" and len(hc["roulette_history"]) == 3,
+              "게임으로 돌아가기: 최종 결과 화면 복귀·이력 유지")
+        pcs = [p["conn"].wait(lambda x: x.get("t") == "state" and x.get("roulette") is None, timeout=3) for p in players[:3]]
+        check(pcs[0]["phase"] == "final" and "roulette" not in pcs[0], "참가자도 게임 화면으로 복귀")
+
+        print("== 13. 새 게임(로비로) 초기화 ==")
         host.send({"type": "host:restart"})
         lob = [p["conn"].wait(lambda x: x.get("t") == "state" and x.get("phase") == "lobby") for p in players[:3]]
         check(lob[0]["my"]["score"] == 0 and lob[0]["my"]["scores"] == {"A": 0, "B": 0}, "점수 초기화·로비 복귀")
         check(lob[0]["player_count"] == 10, "같은 멤버 유지")
+        check("roulette_history" not in lob[0], "참가자 스냅샷에는 룰렛 이력이 담기지 않음")
+        # 로비에서도 룰렛 열기/닫기
+        host.send({"type": "host:roulette_open"})
+        hlo = host.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "open", timeout=3)
+        check(hlo["phase"] == "lobby" and len(hlo["roulette_history"]) == 3, "로비에서도 룰렛 열기·이력 유지")
+        host.send({"type": "host:roulette_close"})
+        host.wait(lambda x: x.get("t") == "state" and x.get("roulette") is None, timeout=3)
+
+        print("== 14. 룰렛 전원 당첨 후 예외 처리 (2명 방) ==")
+        r2 = requests.post(base + "/api/rooms", json={}).json()
+        code2, token2 = r2["code"], r2["host_token"]
+        host2 = WSConn(ws_url)
+        host2.send({"type": "host", "code": code2, "token": token2})
+        host2.wait(lambda x: x.get("t") == "state" and x.get("role") == "host")
+        conns.append(host2)
+        for nick in ("단풍", "겨울"):
+            c = WSConn(ws_url)
+            c.send({"type": "player", "code": code2, "nickname": nick})
+            st = c.wait(lambda x: x.get("t") == "state" and x.get("role") == "player")
+            check(st["you"]["nickname"] == nick, "보조 방 참가자 입장 %s" % nick)
+            conns.append(c)
+        host2.wait(lambda x: x.get("t") == "state" and x.get("player_count") == 2)
+        host2.send({"type": "host:roulette_spin", "prize": "간식", "exclude_winners": True})
+        h1 = host2.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "spinning", timeout=3)
+        check(h1["phase"] == "lobby" and h1["roulette"]["status"] == "spinning", "로비에서 바로 돌리기(열림 상태 자동 생성)")
+        r1 = host2.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "result", timeout=6)
+        w_a = r1["roulette"]["winner"]["nickname"]
+        host2.send({"type": "host:roulette_spin", "prize": "간식", "exclude_winners": True})
+        host2.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "spinning", timeout=3)
+        r2r = host2.wait(lambda x: x.get("t") == "state" and (x.get("roulette") or {}).get("status") == "result", timeout=6)
+        w_b = r2r["roulette"]["winner"]["nickname"]
+        check({w_a, w_b} == {"단풍", "겨울"}, "2명 모두 서로 다르게 당첨", (w_a, w_b))
+        check(len(r2r["roulette_history"]) == 2, "보조 방 이력 2건")
+        host2.send({"type": "host:roulette_spin", "prize": "간식", "exclude_winners": True})
+        notice = host2.wait(lambda x: x.get("t") == "notice", timeout=3)
+        check("모두" in notice["message"] and "받" in notice["message"],
+              "전원 당첨 뒤 뽑기 예외 처리 메시지", notice["message"])
+        extra = host2.recv(timeout=0.4)
+        check(extra is None or extra.get("t") != "state" or extra.get("roulette", {}).get("status") != "spinning",
+              "실패한 뽑기는 새 연출을 시작하지 않음")
+        last_state = [m for m in host2.history if m.get("t") == "state"][-1]
+        check(last_state["roulette"]["status"] == "result" and len(last_state["roulette_history"]) == 2,
+              "실패한 뽑기 뒤에도 상태·이력 그대로")
         print("\n총 %d개 검사 통과 · %.1f초" % (PASS, time.time() - t0))
         return True
     finally:

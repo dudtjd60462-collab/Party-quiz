@@ -869,6 +869,235 @@ class RoomJumpTests(unittest.TestCase):
         self.assertTrue(r.round_jumps[p1.id]["capped"])
 
 
+class RouletteTests(unittest.TestCase):
+    """경품 룰렛(럭키드로우): 추첨 동기화, 당첨자 비노출, 중복 제외, 전원 당첨 예외, 경품명, 어느 단계에서든 열기."""
+
+    def _room(self, n=3, seed=7):
+        r = make_room(seed=seed)
+        r.attach_host(Client(FakeWS()), "host-secret")
+        players = [join(r, name) for name in ["가", "나", "다", "라", "마"][:n]]
+        return r, players
+
+    def _finish_spin(self, r):
+        # 3.8초 연출을 기다리지 않고 tick 으로 공개한다
+        r.roulette["deadline_mono"] = time.monotonic() - 0.001
+        return r.tick()
+
+    def test_roulette_open_spin_sync_and_no_leak(self):
+        r, players = self._room(3)
+        ok, err = r.roulette_open()
+        self.assertTrue(ok, err)
+        hv = r.host_view()
+        self.assertEqual(hv["roulette"]["status"], "open")
+        self.assertIs(hv["roulette"]["exclude_winners"], True)          # 기본값: 이미 뽑힌 사람 제외 켜짐
+        self.assertEqual([p["nickname"] for p in hv["roulette"]["participants"]], ["가", "나", "다"])
+        self.assertEqual(hv["roulette_history"], [])
+        self.assertEqual(r.player_view(players[0][0])["roulette"]["status"], "open")
+
+        ok, err = r.roulette_spin("스타벅스 기프티콘", True)
+        self.assertTrue(ok, err)
+        hv = r.host_view()["roulette"]
+        self.assertEqual(hv["status"], "spinning")
+        self.assertEqual(hv["prize"], "스타벅스 기프티콘")
+        self.assertEqual(hv["deadline"] - hv["started_at"], engine.ROULETTE_SPIN_MS)
+        self.assertTrue(3000 <= hv["deadline"] - hv["started_at"] <= 4000)   # 3~4초 연출
+        self.assertEqual(hv["target"], hv["pool"][hv["target_index"]])      # 호스트는 멈출 자리를 안다
+        for p, _ in players:
+            rv = r.player_view(p)["roulette"]
+            self.assertEqual(rv["status"], "spinning")
+            self.assertEqual(rv["prize"], "스타벅스 기프티콘")
+            self.assertEqual(rv["deadline"] - rv["started_at"], engine.ROULETTE_SPIN_MS)
+            for leak in ("winner", "is_winner", "target", "target_index"):
+                self.assertNotIn(leak, rv)                                # 도는 동안 참가자에게 당첨자를 숨긴다
+
+        # 연출 중에는 공개되지 않는다
+        self.assertIsNone(r.tick(time.monotonic()))
+        self.assertEqual(r.roulette["status"], "spinning")
+        self.assertEqual(r.roulette_history, [])
+
+        # 연출 종료 → tick 이 공개
+        out = self._finish_spin(r)
+        self.assertTrue(out)
+        self.assertEqual(r.roulette["status"], "result")
+        winner = r.roulette["winner"]["nickname"]
+        self.assertIn(winner, ["가", "나", "다"])
+        hv = r.host_view()
+        self.assertEqual(hv["roulette"]["status"], "result")
+        self.assertEqual(hv["roulette"]["winner"]["nickname"], winner)
+        self.assertEqual(hv["roulette"]["winner"]["prize"], "스타벅스 기프티콘")
+        self.assertEqual(len(hv["roulette_history"]), 1)
+        self.assertEqual(hv["roulette_history"][0]["nickname"], winner)
+        self.assertEqual(hv["roulette_history"][0]["prize"], "스타벅스 기프티콘")
+        self.assertEqual(hv["roulette_history"][0]["order"], 1)
+        # 참가자 화면 실시간 동기화: 당첨자 1명만 is_winner=True
+        views = {p.nickname: r.player_view(p)["roulette"] for p, _ in players}
+        self.assertEqual([n for n, rv in views.items() if rv.get("is_winner")], [winner])
+        for n, rv in views.items():
+            self.assertEqual(rv["status"], "result")
+            self.assertEqual(rv["winner"]["nickname"], winner)
+            self.assertEqual(rv["winner"]["prize"], "스타벅스 기프티콘")
+            self.assertEqual(rv["is_winner"], n == winner)
+        # outbox 에 호스트·참가자 모두에게 결과 상태가 들어 있다
+        msgs = [json.loads(t) for _, t in out]
+        self.assertTrue(all(m["t"] == "state" and m["roulette"]["status"] == "result" for m in msgs))
+        self.assertEqual(len(msgs), 4)
+
+    def test_roulette_prize_name_default_and_clean(self):
+        r, _ = self._room(2)
+        for raw in ("", "   ", None, "\u200b\t"):
+            ok, err = r.roulette_spin(raw, False)
+            self.assertTrue(ok, err)
+            self.assertEqual(r.host_view()["roulette"]["prize"], "행운의 주인공")
+            self._finish_spin(r)
+        ok, err = r.roulette_spin("  스타벅스   기프티콘 🎁 ", False)
+        self.assertTrue(ok, err)
+        self.assertEqual(r.host_view()["roulette"]["prize"], "스타벅스 기프티콘 🎁")
+        self._finish_spin(r)
+        self.assertEqual(r.roulette_history[-1]["prize"], "스타벅스 기프티콘 🎁")
+        self.assertTrue(r.roulette_spin("가" * 100, False)[0])
+        self.assertEqual(r.host_view()["roulette"]["prize"], "가" * engine.ROULETTE_PRIZE_MAX_LEN)
+        self.assertEqual(engine.clean_prize_name(None), "행운의 주인공")
+        self.assertEqual(engine.clean_prize_name("  "), "행운의 주인공")
+        self.assertEqual(engine.clean_prize_name(" 상품 "), "상품")
+
+    def test_roulette_exclude_winners_and_exhaustion(self):
+        r, _ = self._room(3)
+        drew = []
+        for k in range(3):
+            ok, err = r.roulette_spin("인형", True)
+            self.assertTrue(ok, err)
+            self.assertEqual(len(r.roulette["pool"]), 3 - k)          # 이미 뽑힌 사람은 후보에서 빠진다
+            for prev in drew:
+                self.assertNotIn(prev, r.roulette["pool"])
+            self._finish_spin(r)
+            w = r.roulette["winner"]["nickname"]
+            self.assertNotIn(w, drew)
+            drew.append(w)
+        self.assertEqual(set(drew), {"가", "나", "다"})
+        self.assertEqual(len(r.roulette_history), 3)
+        # 전원 당첨 뒤에는 예외 처리 — 상태·이력이 그대로이고 오류 메시지를 준다
+        ok, err = r.roulette_spin("인형", True)
+        self.assertFalse(ok)
+        self.assertIn("모두", err)
+        self.assertEqual(r.roulette["status"], "result")
+        self.assertEqual(len(r.roulette_history), 3)
+        # 제외를 끄면 전원이 다시 후보가 된다
+        ok, err = r.roulette_spin("인형", False)
+        self.assertTrue(ok, err)
+        self.assertEqual(len(r.roulette["pool"]), 3)
+        self._finish_spin(r)
+        self.assertEqual(len(r.roulette_history), 4)
+        self.assertEqual(r.roulette_history[3]["order"], 4)
+        # 기본값은 제외 켜짐
+        r2, _ = self._room(2)
+        self.assertTrue(r2.roulette_spin("상품")[0])
+        self.assertIs(r2.roulette["exclude_winners"], True)
+
+    def test_roulette_no_players_busy_and_close(self):
+        r = make_room()
+        r.attach_host(Client(FakeWS()), "host-secret")
+        ok, err = r.roulette_spin("상품")
+        self.assertFalse(ok)
+        self.assertIn("참가자", err)
+        p, _ = join(r, "가")
+        ok, err = r.roulette_spin("상품")
+        self.assertTrue(ok, err)
+        # 도는 중에는 다시 돌리거나 닫을 수 없다
+        ok, err = r.roulette_spin("다른 상품")
+        self.assertFalse(ok)
+        self.assertIn("돌고", err)
+        ok, err = r.roulette_close()
+        self.assertFalse(ok)
+        self.assertIn("돌고", err)
+        self._finish_spin(r)
+        self.assertEqual(r.roulette["winner"]["nickname"], "가")
+        # 결과 뒤 닫으면 게임 화면으로 복귀하고 참가자 스냅샷에서 룰렛이 사라진다
+        ok, err = r.roulette_close()
+        self.assertTrue(ok, err)
+        self.assertIsNone(r.roulette)
+        self.assertIsNone(r.host_view()["roulette"])
+        self.assertNotIn("roulette", r.player_view(p))
+        self.assertEqual(len(r.host_view()["roulette_history"]), 1)   # 이력은 유지
+        # 다시 열면 준비 화면부터(닫은 뒤에는 새 추첨 준비), 도는 중 다시 열어도 중단되지 않는다
+        self.assertTrue(r.roulette_open()[0])
+        self.assertEqual(r.host_view()["roulette"]["status"], "open")
+        self.assertEqual(r.host_view()["roulette"]["prize"], "")
+        self.assertTrue(r.roulette_spin("새 상품", False)[0])
+        self.assertTrue(r.roulette_open()[0])
+        self.assertEqual(r.roulette["status"], "spinning")
+        self.assertEqual(r.roulette["prize"], "새 상품")
+
+    def test_roulette_any_phase_and_history_persists(self):
+        r = room_with_chos(["ㄱㅇㅇ", "ㅅㄱ"], seed=5)
+        r.attach_host(Client(FakeWS()), "host-secret")
+        (p1, _), (p2, _) = join(r, "가"), join(r, "나")
+        # 로비에서 열기
+        self.assertEqual(r.phase, "lobby")
+        self.assertTrue(r.roulette_open()[0])
+        self.assertTrue(r.roulette_spin("로비 상품", True)[0])
+        self._finish_spin(r)
+        self.assertEqual(r.phase, "lobby")
+        hv = r.host_view()
+        self.assertEqual(hv["phase"], "lobby")
+        self.assertEqual(hv["roulette"]["status"], "result")
+        self.assertEqual(len(hv["roulette_history"]), 1)
+        self.assertTrue(r.roulette_close()[0])
+
+        # 진행 중(초성 문제)에도 열고 닫을 수 있고 게임 단계·라운드는 그대로
+        self.assertTrue(r.start(["A"], {"A": 2})[0])
+        self.assertEqual(r.phase, "question")
+        rno = r._round_no()
+        self.assertTrue(r.roulette_open()[0])
+        self.assertTrue(r.roulette_spin("퀴즈 중 상품", False)[0])
+        self.assertEqual(r.phase, "question")
+        self.assertEqual(r._round_no(), rno)
+        self._finish_spin(r)
+        self.assertEqual(r.phase, "question")
+        self.assertTrue(r.roulette_close()[0])
+        self.assertEqual(r.phase, "question")
+        # 룰렛은 게임 점수에 영향을 주지 않는다
+        self.assertEqual(r.submit_answer(p1, {"text": "고양이"})[0], True)
+        self.assertEqual(r.submit_answer(p2, {"text": "금요일"})[0], True)
+        self.assertTrue(r.resolve_round())
+        self.assertEqual(r.phase, "reveal")
+        self.assertEqual([p.scores["A"] for p in (p1, p2)], [300, 300])
+
+        # 최종 결과에서도 열기 가능
+        self.assertTrue(r.host_end(r._round_no())[0])
+        self.assertEqual(r.phase, "final")
+        self.assertTrue(r.roulette_open()[0])
+        self.assertTrue(r.roulette_spin("최종 상품", False)[0])
+        self._finish_spin(r)
+        self.assertEqual(r.phase, "final")
+        self.assertEqual(len(r.host_view()["roulette_history"]), 3)
+        # 새 게임(로비로) 뒤에도 당첨 이력은 유지된다
+        self.assertTrue(r.roulette_close()[0])
+        self.assertTrue(r.host_restart()[0])
+        self.assertEqual(r.phase, "lobby")
+        self.assertEqual(len(r.host_view()["roulette_history"]), 3)
+        self.assertEqual(r.host_view()["roulette_history"][2]["prize"], "최종 상품")
+        self.assertEqual([p.scores["A"] for p in (p1, p2)], [0, 0])
+
+    def test_tick_handles_roulette_and_question_together(self):
+        r = room_with_chos(["ㄱㅇㅇ"], seed=6)
+        r.attach_host(Client(FakeWS()), "host-secret")
+        join(r, "가")
+        self.assertTrue(r.start(["A"], {"A": 1})[0])
+        self.assertTrue(r.roulette_open()[0])
+        self.assertTrue(r.roulette_spin("상품", True)[0])
+        r.roulette["deadline_mono"] = time.monotonic() - 0.01
+        r.round_deadline_mono = time.monotonic() - 0.01
+        out = r.tick()
+        self.assertTrue(out)
+        self.assertEqual(r.roulette["status"], "result")
+        self.assertEqual(r.phase, "reveal")
+        msgs = [json.loads(t) for _, t in out]
+        self.assertTrue(all(m["t"] == "state" for m in msgs))
+        hv = [m for m in msgs if m.get("role") == "host"][0]
+        self.assertEqual(hv["roulette"]["status"], "result")
+        self.assertEqual(hv["phase"], "reveal")
+
+
 class FullGameTests(unittest.TestCase):
     def test_quiz_then_jump_combined_final(self):
         r = room_with_chos(["ㄱㅇㅇ", "ㄷㄹㅈ"], seed=21)
